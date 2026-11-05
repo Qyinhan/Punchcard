@@ -1,461 +1,1228 @@
-<template>
-  <div>
-    <div class="page-head">
-      <div>
-        <div class="page-title">账户管理</div>
-        <div class="page-sub">管理各平台签到账户：配置登录凭证、签到时间与目标</div>
-      </div>
-      <div class="toolbar">
-        <el-button @click="load">刷新</el-button>
-        <el-button type="primary" @click="openCreate">
-          <el-icon><Plus /></el-icon>&nbsp;新增账户
-        </el-button>
-      </div>
-    </div>
+<script setup lang="ts">
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { Plus, Refresh } from '@element-plus/icons-vue'
 
-    <div v-loading="loading" class="list">
-      <div v-for="row in accounts" :key="row.id" class="row-card card" :class="{ off: !row.enabled }">
-        <div class="row-acct">
-          <div class="acct-avatar" :style="{ background: platformColor(row.platform) }">
-            {{ platformShort(plugins, row.platform) }}
-          </div>
-          <div class="acct-title">
-            <div class="acct-name">{{ row.name }}</div>
-            <div class="acct-sub">
-              {{ platformName(plugins, row.platform) }}
-              <span class="acct-key mono">{{ row.platform }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="row-meta">
-          <span class="lbl">每日签到时间</span>
-          <span class="val mono">
-            {{ row.schedule_time }}
-            <span v-if="row.extra_config?.next_schedule_time || row.extra_config?.random_offset !== undefined" class="jitter-tag"
-              :title="`基准时间 ${row.schedule_time}，每天上下随机浮动 ${row.extra_config?.random_offset ?? 10} 分钟（下次预计 ${row.extra_config?.next_schedule_time || row.schedule_time}）`">
-              ±{{ row.extra_config?.random_offset ?? 10 }}m
-            </span>
-          </span>
-        </div>
-
-        <div class="row-meta">
-          <span class="lbl">上次签到</span>
-          <span class="val mono" :class="{ none: !row.last_checkin_at }">
-            {{ row.last_checkin_at ? fmtDateTime(row.last_checkin_at, { invalid: row.last_checkin_at }) : '从未' }}
-          </span>
-        </div>
-
-        <div class="row-meta" v-if="row.has_credentials">
-          <span class="lbl">已配置凭证</span>
-          <span class="val mono cred">
-            {{ row.credential_keys.length ? row.credential_keys.join('、') : '已保存' }}
-          </span>
-        </div>
-
-        <div class="row-switch">
-          <span class="lbl">启用</span>
-          <el-switch v-model="row.enabled" @change="(v) => toggle(row, v)" />
-        </div>
-
-        <div class="row-ops">
-          <el-button size="small" type="primary" :loading="row._checking" @click="checkin(row)">
-            立即签到
-          </el-button>
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
-        </div>
-      </div>
-
-      <div v-if="!loading && !accounts.length" class="empty card">
-        <p>还没有账户</p>
-        <p class="empty-sub">点击右上角「新增账户」，选择平台并配置凭证</p>
-      </div>
-    </div>
-
-    <el-dialog v-model="dialogVisible" :title="editingId ? '编辑账户' : '新增账户'" width="560px" destroy-on-close>
-      <el-form :model="form" label-width="110px">
-        <el-form-item label="平台" required>
-          <el-select v-model="form.platform" :disabled="!!editingId" style="width: 100%" @change="onPlatformChange">
-            <el-option v-for="p in enabledPlugins" :key="p.platform" :label="p.name" :value="p.platform" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="名称" required>
-          <el-input v-model="form.name" placeholder="给这个账户起个名字" />
-        </el-form-item>
-
-        <template v-if="currentPlugin">
-          <template v-if="currentPlugin.login_mode === 'qr'">
-            <el-divider content-position="left">扫码登录</el-divider>
-            <QrLoginPanel v-model:smsCode="smsCode" :stage="loginStage" :busy="loginBusy"
-              :hint="loginHint" :qr-image="qrImage" @refresh="doQrLogin"
-              @cancel="doLoginCancel" @submit-code="doLoginCode" />
-          </template>
-
-          <template v-else-if="currentPlugin.login_mode === 'geetest_sms'">
-            <SmsLoginPanel v-model:smsCode="smsCode" :stage="loginStage" :busy="loginBusy"
-              :hint="loginHint" :geetest-params="geetestParams" :container-ref="geetestContainerRef"
-              @send="doSmsLoginStart" @cancel="doLoginCancel" @submit-code="doLoginCode" />
-          </template>
-
-          <el-divider content-position="left">凭证信息</el-divider>
-          <el-form-item v-for="f in currentPlugin.credential_fields" :key="f.key" :label="f.label"
-            :required="f.required && !editingId">
-            <el-input v-if="f.type === 'textarea'" v-model="form.credentials[f.key]" type="textarea" :rows="3"
-              :placeholder="editingId ? '留空则不修改' : f.placeholder" style="width: 100%" />
-            <el-input v-else-if="f.type === 'password'" v-model="form.credentials[f.key]" type="password" show-password
-              :placeholder="editingId ? '留空则不修改' : f.placeholder" style="width: 100%" />
-            <el-input v-else v-model="form.credentials[f.key]"
-              :placeholder="editingId ? '留空则不修改' : f.placeholder" style="width: 100%" />
-            <div v-if="f.hint" class="field-hint">{{ f.hint }}</div>
-          </el-form-item>
-        </template>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-      </template>
-    </el-dialog>
-  </div>
-</template>
-
-<script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
-import {
-  getPlugins, getAccounts, createAccount, updateAccount, deleteAccount, triggerCheckin,
-} from '../api'
-import { useLoginSession } from '../composables/useLoginSession'
+import ConfigFieldInput from '../components/ConfigFieldInput.vue'
+import EmptyState from '../components/EmptyState.vue'
+import PageHeader from '../components/PageHeader.vue'
+import PlatformBadge from '../components/PlatformBadge.vue'
+import StatusTag from '../components/StatusTag.vue'
 import QrLoginPanel from '../components/login/QrLoginPanel.vue'
 import SmsLoginPanel from '../components/login/SmsLoginPanel.vue'
-import { platformName, platformShort, platformColor, fmtDateTime } from '../utils/format'
-import { confirmAction } from '../utils/confirm'
+import {
+  createAccount,
+  deleteAccount,
+  getAccounts,
+  startSyncFriends,
+  triggerCheckin,
+  updateAccount,
+} from '../api/accounts'
+import { getPlugins } from '../api/plugins'
+import { useLoginSession } from '../composables/useLoginSession'
+import { errorMessage } from '../utils/confirm'
+import { fmtDateTime } from '../utils/format'
+import { waitForJob } from '../utils/jobs'
+import type { Account, AccountCreatePayload, AccountUpdatePayload, CheckinJobResult, Plugin } from '../types'
 
-const accounts = ref([])
-const plugins = ref([])
-const loading = ref(false)
+const accounts = ref<Account[]>([])
+const plugins = ref<Plugin[]>([])
+const loading = ref(true)
+const loadError = ref('')
+
+/** 正在手动签到的账户 id。 */
+const checkingId = ref<number | null>(null)
+
+// ---------------- 弹窗与表单 ----------------
+
 const dialogVisible = ref(false)
-const editingId = ref(null)
+const editingId = ref<number | null>(null)
 const saving = ref(false)
+const formRef = ref<FormInstance>()
+/** 表单级错误（后端 422 等），展示在弹窗顶部。 */
+const formError = ref('')
+const formErrorBox = ref<HTMLElement>()
 
-const form = reactive({ platform: '', name: '', credentials: {}, extra_config: {}, schedule_time: '08:00' })
+/**
+ * 是否显式整体覆盖已保存的凭证。
+ *
+ * 只有「已保存的凭证无法解密」时才需要：此时后端拒绝合并更新（避免把旧密文
+ * 抹空），必须由用户明确选择覆盖。
+ */
+const replaceCredentials = ref(false)
 
-// 当前表单所选平台的插件定义；注意 credentials/extra_config 由平台字段驱动动态渲染
-const currentPlugin = computed(() => plugins.value.find((p) => p.platform === form.platform))
-// 下拉框只展示已启用的平台
-const enabledPlugins = computed(() => plugins.value.filter((p) => p.enabled !== false))
+// ---------------- 目标好友（原「任务设置」页的功能，统一收进账户编辑） ----------------
 
-const load = async () => {
+/** 好友列表（来自上次同步），作为可选项。 */
+const friendOptions = ref<string[]>([])
+/** 已勾选的目标好友；点「保存目标」才写回后端。 */
+const friendTargets = ref<string[]>([])
+const syncing = ref(false)
+const syncHint = ref('')
+
+interface AccountForm {
+  platform: string
+  name: string
+  schedule_time: string
+  credentials: Record<string, string>
+  /** 插件声明的配置字段值（持久化到 extra_config，明文、非敏感）。 */
+  config: Record<string, unknown>
+}
+
+const form = reactive<AccountForm>({
+  platform: '',
+  name: '',
+  schedule_time: '',
+  credentials: {},
+  config: {},
+})
+
+/**
+ * 打开弹窗时的表单快照。
+ *
+ * 用于判断「是否有未保存的修改」：凭证属于敏感数据，误关弹窗就要重新登录一次平台，
+ * 所以关闭前必须给出确认，而不是静默丢弃。
+ */
+const formSnapshot = ref('')
+
+const snapshotForm = (): void => {
+  formSnapshot.value = JSON.stringify({
+    platform: form.platform,
+    name: form.name,
+    schedule_time: form.schedule_time,
+    credentials: form.credentials,
+    config: form.config,
+  })
+}
+
+const isDirty = computed(() => {
+  if (!dialogVisible.value) return false
+  return (
+    JSON.stringify({
+      platform: form.platform,
+      name: form.name,
+      schedule_time: form.schedule_time,
+      credentials: form.credentials,
+      config: form.config,
+    }) !== formSnapshot.value
+  )
+})
+
+/** 当前所选平台的插件定义；凭证字段完全由它驱动。 */
+const currentPlugin = computed(() => plugins.value.find((p) => p.platform === form.platform) ?? null)
+/** 只允许选择插件可执行的平台（缺失/加载失败/停用的平台后端都会拒绝）。 */
+const selectablePlugins = computed(() => plugins.value.filter((p) => p.enabled && p.state === 'ok'))
+const editingAccount = computed(() => accounts.value.find((a) => a.id === editingId.value) ?? null)
+
+/**
+ * 编辑中的账户是否因插件缺失/加载失败而无法修改平台相关配置。
+ *
+ * 此时后端会拒绝凭证、计划时间与配置的写入（无法用插件元数据校验），
+ * 界面必须提前禁用这些输入，而不是等保存时才报 409。
+ */
+const platformLocked = computed(() => {
+  const account = editingAccount.value
+  return (
+    account !== null &&
+    (account.plugin_state === 'missing' || account.plugin_state === 'error')
+  )
+})
+
+/** 账户对应平台的不可执行原因；可执行时返回空串。 */
+const blockedReason = (account: Account): string => {
+  if (account.plugin_state === 'missing') return '插件缺失，安装兼容插件后重新扫描可恢复'
+  if (account.plugin_state === 'error') return account.plugin_error || '插件加载失败，请修复后重新扫描'
+  if (account.plugin_state === 'disabled') return '平台插件已停用'
+  return ''
+}
+
+const rules = computed<FormRules<AccountForm>>(() => {
+  const base: FormRules<AccountForm> = {
+    platform: [{ required: true, message: '请选择平台', trigger: 'change' }],
+    name: [
+      { required: true, message: '请填写账户名称', trigger: 'blur' },
+      { max: 64, message: '名称不超过 64 个字符', trigger: 'blur' },
+    ],
+    schedule_time: [
+      { required: true, message: '请选择每日签到时间', trigger: 'change' },
+      { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '时间格式需为 HH:MM', trigger: 'change' },
+    ],
+  }
+
+  // 新建时必须补齐插件的必填凭证；编辑时后端按「合并后的凭证」校验，
+  // 已保存的字段无需重填，因此不做前端必填校验。
+  // 例外：显式整体覆盖时既没有旧值可合并，必须完整填写。
+  if (!editingId.value || replaceCredentials.value) {
+    for (const field of currentPlugin.value?.credential_fields ?? []) {
+      if (!field.required) continue
+      base[`credentials.${field.key}`] = [
+        { required: true, message: `请填写${field.label}`, trigger: 'blur' },
+      ]
+    }
+  }
+  // 配置字段的必填由插件声明驱动；开关天然有值，不做必填校验
+  for (const field of currentPlugin.value?.config_fields ?? []) {
+    if (!field.required || field.type === 'switch') continue
+    base[`config.${field.key}`] = [
+      { required: true, message: `请填写${field.label}`, trigger: 'blur' },
+    ]
+  }
+  return base
+})
+
+const load = async (): Promise<void> => {
   loading.value = true
+  loadError.value = ''
   try {
     const [accs, pls] = await Promise.all([getAccounts(), getPlugins()])
     accounts.value = accs
     plugins.value = pls
-  } catch (e) {
-    ElMessage.error(e.message)
+  } catch (error) {
+    loadError.value = errorMessage(error, '加载账户失败')
   } finally {
     loading.value = false
   }
 }
 
-const resetForm = (p = '') => {
-  form.platform = p
-  form.name = ''
-  form.schedule_time = '08:00'
-  // credentials 和 extra_config 由 onPlatformChange 负责清空，
-  // 避免 openCreate 中调用顺序导致双重清空
-}
+// ---------------- 交互式登录 ----------------
 
-const onPlatformChange = () => {
-  form.credentials = {}
-  form.extra_config = {}
-  resetLoginOps()
-  if (currentPlugin.value) {
-    form.schedule_time = currentPlugin.value.default_schedule_time
-  }
-}
-
-watch(dialogVisible, (v) => {
-  if (!v) {
-    // 关对话框时若登录还在进行，取消服务器会话，避免残留导致下次登录 409。
-    // 无条件调用（无会话时后端 404，doLoginCancel 已静默吞掉）
-    if (editingId.value) {
-      doLoginCancel(editingId.value)
-    } else {
-      resetLoginOps()
-    }
-    load()
-  }
+const {
+  loginStage,
+  loginBusy,
+  loginHint,
+  smsCode,
+  qrImage,
+  geetestParams,
+  registerGeetestContainer,
+  doQrLogin,
+  doSmsLoginStart,
+  doLoginCode,
+  doLoginCancel,
+  resetLoginOps,
+} = useLoginSession({
+  getAccountId: () => ensureSavedAccount(),
+  onSuccess: () => {
+    void load()
+  },
 })
 
-const openCreate = () => {
+/** 登录前确保账户已落库（登录会话绑定账户 id）。 */
+const ensureSavedAccount = async (): Promise<number | null> => {
+  if (editingId.value) return editingId.value
+  const created = await submitAccount(false)
+  return created?.id ?? null
+}
+
+// ---------------- 打开 / 关闭弹窗 ----------------
+
+const resetForm = (): void => {
+  form.platform = ''
+  form.name = ''
+  form.schedule_time = ''
+  form.credentials = {}
+  form.config = {}
+  formError.value = ''
+  replaceCredentials.value = false
+  friendOptions.value = []
+  friendTargets.value = []
+  syncHint.value = ''
+}
+
+const openCreate = (): void => {
   editingId.value = null
   resetLoginOps()
-  resetForm(plugins.value[0]?.platform || '')
-  onPlatformChange()
+  resetForm()
+  form.platform = selectablePlugins.value[0]?.platform ?? ''
+  applyPlatformDefaults()
+  snapshotForm()
   dialogVisible.value = true
 }
 
-const openEdit = (row) => {
-  editingId.value = row.id
+const openEdit = (account: Account): void => {
+  editingId.value = account.id
   resetLoginOps()
-  resetForm(row.platform)
-  form.name = row.name
-  form.schedule_time = row.schedule_time
-  // 编辑时仅回显非敏感凭证（如手机号等）；敏感字段后端不返回，留空表示不修改
-  form.credentials = { ...(row.credentials || {}) }
+  resetForm()
+  form.platform = account.platform
+  form.name = account.name
+  form.schedule_time = account.schedule_time
+  // 只回填非敏感凭证（后端不会返回敏感字段值）；敏感字段留空表示不修改
+  form.credentials = { ...account.credentials }
+  form.config = configFromAccount(currentPlugin.value, account)
+  const extra = account.extra_config ?? {}
+  friendOptions.value = [...(extra.friends ?? [])]
+  // 目标好友可能已被删除，过滤掉不存在的项
+  friendTargets.value = (extra.targets ?? []).filter((name) => friendOptions.value.includes(name))
+  snapshotForm()
   dialogVisible.value = true
 }
 
-// 交互式登录（平台无关，由插件 login_mode 驱动）：
-// 状态机在 ensureSavedAccount 定义后初始化，见脚本下方
-
-const submitAccount = async (closeAfter) => {
-  if (!form.platform || !form.name) {
-    ElMessage.warning('请填写平台和名称')
-    return null
+/** 插件声明的配置字段默认值（与后端 config_defaults 语义一致）。 */
+const configDefaults = (plugin: Plugin | null): Record<string, unknown> => {
+  const result: Record<string, unknown> = {}
+  for (const field of plugin?.config_fields ?? []) {
+    if (field.default !== undefined && field.default !== null) {
+      result[field.key] = field.default
+    }
   }
+  return result
+}
+
+/** 打开编辑时按「已保存值 → 字段默认值 → 类型空值」初始化配置表单。 */
+const configFromAccount = (plugin: Plugin | null, account: Account): Record<string, unknown> => {
+  const saved = account.extra_config ?? {}
+  const result: Record<string, unknown> = {}
+  for (const field of plugin?.config_fields ?? []) {
+    const value = saved[field.key]
+    if (value !== undefined && value !== null) {
+      result[field.key] = value
+    } else if (field.default !== undefined && field.default !== null) {
+      result[field.key] = field.default
+    } else {
+      result[field.key] = field.type === 'switch' ? false : field.type === 'multiselect' ? [] : ''
+    }
+  }
+  return result
+}
+
+/** 只提交插件声明的配置键；数字字段统一转成 number 再交给后端校验。 */
+const configPayload = (): Record<string, unknown> => {
+  const result: Record<string, unknown> = {}
+  for (const field of currentPlugin.value?.config_fields ?? []) {
+    if (!(field.key in form.config)) continue
+    const value = form.config[field.key]
+    if (field.type === 'number') {
+      if (value === '' || value === null || value === undefined) continue
+      const number = Number(value)
+      if (!Number.isFinite(number)) continue
+      result[field.key] = number
+      continue
+    }
+    result[field.key] = value
+  }
+  return result
+}
+
+/**
+ * 关闭前拦截未保存的修改。
+ *
+ * 凭证字段一旦关闭就清空，用户需要重新登录平台才能拿回 Cookie，
+ * 因此有改动时先确认，避免误点遮罩或 Esc 丢失输入。
+ *
+ * 只负责「是否放行」，由调用方决定如何关闭（`v-model` 或 `before-close` 的 done），
+ * 避免同一路径触发两次关闭流程。
+ */
+const confirmDiscard = async (): Promise<boolean> => {
+  if (saving.value) return false
+  if (!isDirty.value) return true
+  try {
+    await ElMessageBox.confirm('关闭后本次填写的内容不会保存。', '放弃未保存的修改？', {
+      type: 'warning',
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 页脚「取消」按钮：确认后自行关闭弹窗。 */
+const requestClose = async (): Promise<void> => {
+  if (await confirmDiscard()) dialogVisible.value = false
+}
+
+/** 切换平台时套用插件默认签到时间、配置默认值并清空旧凭证。 */
+const applyPlatformDefaults = (): void => {
+  form.credentials = {}
+  const plugin = currentPlugin.value
+  if (plugin) form.schedule_time = plugin.default_schedule_time
+  form.config = configDefaults(plugin)
+}
+
+const onPlatformChange = (): void => {
+  resetLoginOps()
+  applyPlatformDefaults()
+}
+
+watch(dialogVisible, (visible) => {
+  if (visible) return
+  // 关闭弹窗时取消进行中的登录会话，否则下次登录会因「已有会话」被拒
+  const accountId = editingId.value
+  if (accountId !== null && loginStage.value) {
+    void doLoginCancel(accountId)
+  } else {
+    resetLoginOps()
+  }
+  void load()
+})
+
+// ---------------- 保存 ----------------
+
+const focusFormError = async (): Promise<void> => {
+  await nextTick()
+  formErrorBox.value?.focus()
+}
+
+const submitAccount = async (closeAfter: boolean): Promise<Account | null> => {
+  formError.value = ''
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) return null
+
+  // 只提交有值的凭证：编辑时后端做合并更新，空值不能覆盖已保存内容
+  const credentials: Record<string, string> = {}
+  for (const [key, value] of Object.entries(form.credentials)) {
+    if (value !== '' && value !== null && value !== undefined) credentials[key] = value
+  }
+
   saving.value = true
   try {
-    const payload = {
-      platform: form.platform,
-      name: form.name,
-    }
-    if (editingId.value) {
-      // 编辑时：仅提交有值的凭证字段（合并语义，避免覆盖留空的敏感字段）
-      const filledCreds = Object.fromEntries(
-        Object.entries(form.credentials).filter(([, v]) => v !== '' && v !== null && v !== undefined)
-      )
-      if (Object.keys(filledCreds).length) payload.credentials = filledCreds
+    let account: Account
+    if (editingId.value !== null) {
+      const payload: AccountUpdatePayload = { name: form.name.trim() }
+      // 插件不可用时后端禁止写入平台相关字段；此时只提交名称等账户元数据
+      if (!platformLocked.value && Object.keys(credentials).length > 0) {
+        payload.credentials = credentials
+      }
+      if (replaceCredentials.value) {
+        // 显式整体覆盖：跳过合并，把用户当前填写的凭证当作完整集合
+        payload.replace_credentials = true
+      } else if (
+        !platformLocked.value &&
+        editingAccount.value?.credentials_decryptable === false &&
+        Object.keys(credentials).length > 0
+      ) {
+        // 前端也拦一道，避免用户以为「留空不修改」在这里同样成立
+        throw new Error('已保存的凭证无法解密，请勾选「整体覆盖凭证」后再保存')
+      }
+      // 仅在时间被改动时提交，避免无谓地重算下次执行时间
+      if (form.schedule_time !== editingAccount.value?.schedule_time) {
+        payload.schedule_time = form.schedule_time
+      }
+      // 插件缺失/加载失败时后端禁止改平台相关配置，这里也不提交
+      if (!platformLocked.value && (currentPlugin.value?.config_fields.length ?? 0) > 0) {
+        payload.extra_config = configPayload()
+      }
+      account = await updateAccount(editingId.value, payload)
     } else {
-      // 新建时：提交凭证字段
-      payload.credentials = form.credentials
-    }
-
-    let account = { id: editingId.value }
-    if (editingId.value) {
-      await updateAccount(editingId.value, payload)
-    } else {
+      const payload: AccountCreatePayload = {
+        platform: form.platform,
+        name: form.name.trim(),
+        credentials,
+        schedule_time: form.schedule_time,
+        extra_config: configPayload(),
+      }
       account = await createAccount(payload)
       editingId.value = account.id
     }
+
     if (closeAfter) {
-      ElMessage.success('保存成功')
+      ElMessage.success('已保存')
+      // 先取快照再关闭：关闭会触发 watch 里的重新加载，避免重复请求
+      snapshotForm()
       dialogVisible.value = false
+      return account
     }
-    load()
+
+    await load()
+    // 已落库，当前内容不再是「未保存的修改」：否则保存后点取消仍会被拦一次
+    snapshotForm()
     return account
-  } catch (e) {
-    ElMessage.error(e.message)
+  } catch (error) {
+    formError.value = errorMessage(error, '保存失败')
+    await focusFormError()
     return null
   } finally {
     saving.value = false
   }
 }
 
-const save = () => submitAccount(true)
+// ---------------- 目标好友 ----------------
 
-// 确保账户已落库：新建账户时若尚未保存，则先创建（登录需要账户 ID）
-const ensureSavedAccount = async () => {
-  if (editingId.value) return editingId.value
-  const acc = await submitAccount(false)
-  return acc ? acc.id : null
-}
-
-// 交互式登录状态机：依赖 ensureSavedAccount 定义之后才能初始化
-const {
-  loginStage, loginBusy, loginHint, smsCode, qrImage,
-  geetestParams, geetestContainerRef,
-  doQrLogin, doSmsLoginStart, doLoginCode, doLoginCancel, resetLoginOps,
-} = useLoginSession({
-  getAccountId: ensureSavedAccount,
-  onSuccess: load,
-})
-
-const toggle = async (row, val) => {
+/** 同步好友到本地可选列表（后端在后台任务里执行，前端只轮询结果）。 */
+const syncFriends = async (): Promise<void> => {
+  const accountId = editingId.value
+  if (accountId === null) return
+  syncing.value = true
+  syncHint.value = '正在启动同步…'
   try {
-    await updateAccount(row.id, { enabled: val })
-    ElMessage.success(val ? '已启用' : '已停用')
-  } catch (e) {
-    row.enabled = !val
-    ElMessage.error(e.message)
-  }
-}
-
-const checkin = async (row) => {
-  row._checking = true
-  try {
-    const r = await triggerCheckin(row.id)
-    ElMessage[r.status === 'success' ? 'success' : 'warning'](r.message || r.status)
-    load()
-  } catch (e) {
-    ElMessage.error(e.message)
+    const { job_id } = await startSyncFriends(accountId)
+    syncHint.value = '正在读取好友列表，请稍候…'
+    const job = await waitForJob<{ friends: string[] }>(job_id)
+    const friends = job.result?.friends ?? []
+    friendOptions.value = friends
+    // 目标好友可能已被删除，过滤掉不存在的项
+    friendTargets.value = friendTargets.value.filter((name) => friends.includes(name))
+    const account = editingAccount.value
+    if (account) account.extra_config = { ...(account.extra_config ?? {}), friends }
+    syncHint.value =
+      friends.length > 0 ? `已同步 ${friends.length} 个好友` : '未获取到好友，请确认账户是否已完成登录'
+  } catch (error) {
+    syncHint.value = ''
+    ElMessage.error(errorMessage(error, '同步好友失败'))
   } finally {
-    row._checking = false
+    syncing.value = false
   }
 }
 
-const remove = async (row) => {
-  await confirmAction(
-    `确定删除账户「${row.name}」？删除后该账户的凭证及配置将被彻底清除。`,
-    async () => { await deleteAccount(row.id); load() },
-    '已删除',
+/** 保存目标好友（只提交 extra_config，不影响凭证）。 */
+const saveTargets = async (): Promise<void> => {
+  const accountId = editingId.value
+  if (accountId === null) return
+  const targets = [...friendTargets.value]
+  try {
+    const updated = await updateAccount(accountId, {
+      extra_config: { ...(editingAccount.value?.extra_config ?? {}), targets },
+    })
+    const current = accounts.value.find((item) => item.id === accountId)
+    if (current) current.extra_config = updated.extra_config
+    ElMessage.success(
+      targets.length > 0
+        ? `目标好友已保存（${targets.length} 个）`
+        : '已清空目标好友（该账户不会向任何人发送消息）',
+    )
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '保存目标好友失败'))
+  }
+}
+
+// ---------------- 行内操作 ----------------
+
+const toggleEnabled = async (account: Account, enabled: boolean): Promise<void> => {
+  try {
+    const updated = await updateAccount(account.id, { enabled })
+    account.enabled = updated.enabled
+    ElMessage.success(enabled ? `已启用「${account.name}」` : `已停用「${account.name}」`)
+  } catch (error) {
+    account.enabled = !enabled
+    ElMessage.error(errorMessage(error, '操作失败'))
+  }
+}
+
+const checkin = async (account: Account): Promise<void> => {
+  checkingId.value = account.id
+  try {
+    // 签到可能包含浏览器自动化：后端立即返回 job_id，这里轮询真实结果，
+    // 不把「请求已发出」当成「签到成功」。
+    const { job_id } = await triggerCheckin(account.id)
+    const job = await waitForJob<CheckinJobResult>(job_id)
+    const result = job.result
+    if (result?.status === 'success') {
+      ElMessage.success(`「${account.name}」签到成功`)
+    } else if (result?.status === 'skipped') {
+      ElMessage.warning(`「${account.name}」本次触发已跳过：${result.message}`)
+    } else {
+      ElMessage.warning(`「${account.name}」签到失败：${result?.message || '请查看执行记录'}`)
+    }
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '签到失败'))
+  } finally {
+    checkingId.value = null
+  }
+}
+
+const remove = async (account: Account): Promise<void> => {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${account.name}」后其保存的凭证与签到记录关联将一并移除，且不可恢复。`,
+      '删除账户',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await deleteAccount(account.id)
+    ElMessage.success('已删除')
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '删除失败'))
+  }
+}
+
+/** 已保存的非敏感凭证字段名，用于在列表里说明「哪些凭证已配置」。 */
+const credentialSummary = (account: Account): string => {
+  if (!account.has_credentials) return '未配置'
+  if (!account.credentials_decryptable) return '无法解密（请检查密钥）'
+  const plugin = plugins.value.find((p) => p.platform === account.platform)
+  const labels = account.credential_keys.map(
+    (key) => plugin?.credential_fields.find((f) => f.key === key)?.label ?? key,
   )
+  // 只有敏感字段时后端不会回显任何值，这里说明「有凭证但不可见」
+  return labels.length > 0 ? labels.join('、') : '已保存（敏感凭证）'
 }
 
 onMounted(load)
 </script>
 
+<template>
+  <div class="page">
+    <PageHeader
+      title="账户"
+      description="配置平台账户的登录凭证、每日执行时间与目标好友，并在这里手动触发签到。"
+    >
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新增账户</el-button>
+      </template>
+    </PageHeader>
+
+    <div v-if="loadError" class="alert" role="alert">
+      <span>{{ loadError }}</span>
+      <el-button size="small" @click="load">重试</el-button>
+    </div>
+
+    <section class="card" aria-labelledby="account-list-title">
+      <div class="card-head">
+        <h2 id="account-list-title" class="card-title">账户列表</h2>
+        <span class="card-sub">共 {{ accounts.length }} 个账户，已启用 {{ accounts.filter((a) => a.enabled).length }} 个</span>
+      </div>
+
+      <div v-if="loading" class="loading-block" role="status">正在加载账户…</div>
+
+      <ul v-else-if="accounts.length" class="rows">
+        <li v-for="account in accounts" :key="account.id" class="row" :class="{ off: !account.enabled }">
+          <div class="row-main">
+            <PlatformBadge :platform="account.platform" :plugins="plugins" :show-name="false" />
+            <div class="row-identity">
+              <span class="row-name">{{ account.name }}</span>
+              <span class="row-sub">
+                {{ account.platform_name || account.platform }}
+                <StatusTag
+                  v-if="account.plugin_state === 'missing'"
+                  status="idle"
+                  label="插件缺失"
+                  :dot="false"
+                />
+                <StatusTag
+                  v-else-if="account.plugin_state === 'error'"
+                  status="failed"
+                  label="插件加载失败"
+                  :dot="false"
+                />
+                <StatusTag
+                  v-else-if="account.plugin_state === 'disabled'"
+                  status="disabled"
+                  label="平台已停用"
+                  :dot="false"
+                />
+                <StatusTag
+                  v-if="!account.enabled"
+                  status="disabled"
+                  label="账户已停用"
+                  :dot="false"
+                />
+              </span>
+            </div>
+          </div>
+
+          <dl class="row-facts">
+            <div class="fact">
+              <dt>每日签到</dt>
+              <dd class="mono">
+                {{ account.schedule_time }}
+                <span
+                  v-if="account.extra_config?.next_schedule_time"
+                  class="fact-extra"
+                  :title="`下次预计 ${account.extra_config.next_schedule_time}（±${account.extra_config.random_offset ?? 10} 分钟随机浮动）`"
+                >
+                  下次 {{ account.extra_config.next_schedule_time }}
+                </span>
+              </dd>
+            </div>
+            <div class="fact">
+              <dt>上次签到</dt>
+              <dd class="mono" :class="{ muted: !account.last_checkin_at }">
+                {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未' }}
+              </dd>
+            </div>
+            <div class="fact">
+              <dt>凭证</dt>
+              <dd
+                :class="{
+                  muted: !account.has_credentials,
+                  'fact-bad': !account.credentials_decryptable,
+                }"
+              >
+                {{ credentialSummary(account) }}
+              </dd>
+            </div>
+          </dl>
+
+          <div class="row-enabled">
+            <el-switch
+              :model-value="account.enabled"
+              :aria-label="`启用 ${account.name}`"
+              @update:model-value="(v: boolean | string | number) => toggleEnabled(account, Boolean(v))"
+            />
+          </div>
+
+          <div class="row-ops">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="checkingId === account.id"
+              :disabled="
+                !account.enabled ||
+                account.plugin_state !== 'ok' ||
+                (checkingId !== null && checkingId !== account.id)
+              "
+              :title="blockedReason(account) || undefined"
+              @click="checkin(account)"
+            >
+              签到
+            </el-button>
+            <el-button size="small" @click="openEdit(account)">编辑</el-button>
+            <el-button size="small" type="danger" plain @click="remove(account)">删除</el-button>
+          </div>
+        </li>
+      </ul>
+
+      <EmptyState
+        v-else
+        title="还没有账户"
+        description="添加第一个账户后，即可配置签到时间、触发签到并查看执行日志。"
+      >
+        <el-button type="primary" :icon="Plus" @click="openCreate">新增账户</el-button>
+        <el-button v-if="!plugins.length" tag="router-link" to="/plugins">查看平台插件</el-button>
+      </EmptyState>
+    </section>
+
+    <!-- 新增 / 编辑 -->
+    <el-dialog
+      v-model="dialogVisible"
+      :title="editingId ? '编辑账户' : '新增账户'"
+      width="600px"
+      align-center
+      destroy-on-close
+      :close-on-click-modal="false"
+      :before-close="(done: () => void) => void confirmDiscard().then((ok) => ok && done())"
+    >
+      <div v-if="formError" ref="formErrorBox" class="form-error" role="alert" tabindex="-1">
+        {{ formError }}
+      </div>
+
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
+        <div v-if="platformLocked" class="form-warn" role="alert">
+          <p>
+            该平台插件当前{{
+              editingAccount?.plugin_state === 'missing' ? '缺失' : '加载失败'
+            }}：账户、凭证与历史记录都已保留，但凭证、计划时间与平台配置暂时无法修改。
+            安装或修复插件后，在「平台」页重新扫描即可恢复。
+          </p>
+        </div>
+        <div v-else-if="editingAccount?.plugin_state === 'disabled'" class="form-warn" role="alert">
+          <p>
+            该平台插件已停用：账户仍可编辑，但不会自动执行，也无法手动签到。
+            如需恢复执行，请在「平台」页重新启用。
+          </p>
+        </div>
+
+        <div class="form-row">
+          <el-form-item label="平台" prop="platform" class="grow">
+            <el-select
+              v-model="form.platform"
+              :disabled="editingId !== null"
+              placeholder="选择平台…"
+              aria-label="平台"
+              style="width: 100%"
+              @change="onPlatformChange"
+            >
+              <el-option v-for="p in selectablePlugins" :key="p.platform" :label="p.name" :value="p.platform" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="每日签到时间" prop="schedule_time" class="shrink">
+            <el-time-select
+              v-model="form.schedule_time"
+              start="00:00"
+              end="23:59"
+              step="00:05"
+              :clearable="false"
+              :disabled="platformLocked"
+              placeholder="选择时间…"
+              aria-label="每日签到时间"
+              style="width: 140px"
+            />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="账户名称" prop="name">
+          <el-input v-model="form.name" name="account-name" autocomplete="off" placeholder="例如：主账号" maxlength="64" />
+        </el-form-item>
+
+        <template v-if="currentPlugin">
+          <div class="form-section">
+            <span class="form-section-title">凭证</span>
+            <p v-if="editingId" class="form-section-note">
+              已保存的凭证不会显示。留空表示不修改，填写则覆盖对应字段。
+            </p>
+          </div>
+
+          <div
+            v-if="editingAccount && !editingAccount.credentials_decryptable && !platformLocked"
+            class="form-warn"
+            role="alert"
+          >
+            <p>
+              该账户已保存的凭证无法用当前密钥解密（密钥可能已更换）。为避免覆盖原始数据，
+              合并更新已被禁用；如需重新配置，请勾选下方选项并完整填写凭证。
+            </p>
+            <el-checkbox v-model="replaceCredentials" :disabled="platformLocked">
+              整体覆盖已保存的凭证
+            </el-checkbox>
+          </div>
+
+          <el-form-item
+            v-for="field in currentPlugin.credential_fields"
+            :key="field.key"
+            :label="field.label"
+            :prop="`credentials.${field.key}`"
+            :required="(field.required && !editingId) || replaceCredentials"
+          >
+            <el-input
+              v-if="field.type === 'textarea'"
+              v-model="form.credentials[field.key]"
+              type="textarea"
+              :rows="3"
+              :name="field.key"
+              :disabled="platformLocked"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="editingId ? '留空则不修改' : field.placeholder"
+            />
+            <el-input
+              v-else-if="field.type === 'password'"
+              v-model="form.credentials[field.key]"
+              type="password"
+              show-password
+              :name="field.key"
+              :disabled="platformLocked"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="editingId ? '留空则不修改' : field.placeholder"
+            />
+            <el-input
+              v-else
+              v-model="form.credentials[field.key]"
+              :name="field.key"
+              :disabled="platformLocked"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="editingId ? '留空则不修改' : field.placeholder"
+            />
+            <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
+          </el-form-item>
+
+          <!-- 平台配置：控件完全由插件 config_fields 声明驱动 -->
+          <template v-if="currentPlugin.config_fields.length">
+            <div class="form-section">
+              <span class="form-section-title">平台配置</span>
+              <p class="form-section-note">
+                由插件声明并随账户保存。这里只放非敏感配置；密码、Cookie、令牌请填在上方凭证中。
+              </p>
+            </div>
+
+            <el-form-item
+              v-for="field in currentPlugin.config_fields"
+              :key="field.key"
+              :label="field.label"
+              :prop="`config.${field.key}`"
+              :required="field.required && field.type !== 'switch'"
+            >
+              <ConfigFieldInput
+                v-model="form.config[field.key]"
+                :field="field"
+                :disabled="platformLocked"
+              />
+              <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
+            </el-form-item>
+          </template>
+
+          <div class="form-section">
+            <span class="form-section-title">登录</span>
+            <p class="form-section-note">
+              {{
+                platformLocked
+                  ? '平台插件当前不可用，登录功能已暂时关闭；修复插件后可继续使用。'
+                  : currentPlugin.login_supported
+                    ? '登录成功后 Cookie 会自动保存到该账户凭证。新增账户会先自动保存再发起登录。'
+                    : '该平台不支持交互式登录，请手动填写上面的凭证。'
+              }}
+            </p>
+          </div>
+
+          <div v-if="currentPlugin.login_supported && !platformLocked" class="login-panel">
+            <QrLoginPanel
+              v-if="currentPlugin.login_mode === 'qr'"
+              v-model:sms-code="smsCode"
+              :stage="loginStage"
+              :busy="loginBusy"
+              :hint="loginHint"
+              :qr-image="qrImage"
+              @refresh="doQrLogin"
+              @cancel="doLoginCancel()"
+              @submit-code="doLoginCode"
+            />
+            <SmsLoginPanel
+              v-else-if="currentPlugin.login_mode === 'geetest_sms'"
+              v-model:sms-code="smsCode"
+              :stage="loginStage"
+              :busy="loginBusy"
+              :hint="loginHint"
+              :geetest-params="geetestParams"
+              :register-container="registerGeetestContainer"
+              @send="doSmsLoginStart(form.credentials.phone ?? '')"
+              @cancel="doLoginCancel()"
+              @submit-code="doLoginCode"
+            />
+          </div>
+
+          <!-- 目标好友（原「任务设置」页）：同步 → 勾选 → 保存，全部在这一处完成 -->
+          <template v-if="editingId && currentPlugin.friends_supported && !platformLocked">
+            <div class="form-section">
+              <span class="form-section-title">目标好友</span>
+              <p class="form-section-note">
+                先同步好友列表，再勾选每天要互动的好友。未勾选任何好友时，签到不会向任何人发送消息。
+              </p>
+            </div>
+
+            <div class="friends-panel">
+              <div class="friends-actions">
+                <el-button size="small" :loading="syncing" @click="syncFriends">
+                  {{ friendOptions.length ? '重新同步好友' : '同步好友列表' }}
+                </el-button>
+                <span class="friends-count">
+                  {{
+                    friendOptions.length
+                      ? `已同步 ${friendOptions.length} 个好友`
+                      : '尚未同步好友列表'
+                  }}
+                </span>
+              </div>
+
+              <el-select
+                v-model="friendTargets"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                class="friends-select"
+                aria-label="目标好友"
+                :disabled="!friendOptions.length"
+                :placeholder="friendOptions.length ? '选择要签到的好友' : '请先同步好友列表'"
+              >
+                <el-option v-for="name in friendOptions" :key="name" :label="name" :value="name" />
+              </el-select>
+
+              <div class="friends-actions">
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="!friendOptions.length"
+                  @click="saveTargets"
+                >
+                  保存目标好友
+                </el-button>
+              </div>
+
+              <p v-if="syncHint" class="friends-hint" role="status">{{ syncHint }}</p>
+            </div>
+          </template>
+        </template>
+
+        <el-form-item v-else>
+          <p class="field-hint">
+            {{
+              editingId
+                ? '该平台插件当前不可用，凭证与平台配置暂时无法编辑；安装或修复插件后可恢复。'
+                : '请选择平台后填写凭证。'
+            }}
+          </p>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="requestClose()">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitAccount(true)">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
 <style scoped>
-.list {
+.alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-bad-border);
+  border-left: 3px solid var(--c-bad);
+  border-radius: var(--r-sm);
+  background: var(--c-bad-soft);
+  color: var(--c-bad);
+  font-size: var(--fs-sm);
+}
+
+.loading-block {
+  padding: var(--sp-10);
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-3);
+}
+
+/* ---------- 账户行 ---------- */
+
+.rows {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: 120px;
 }
 
-.row-card {
+.row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(0, 2.2fr) auto auto;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-top: 1px solid var(--c-border);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.row.off .row-identity {
+  opacity: 0.6;
+}
+
+.row-main {
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 16px 20px;
-  transition: box-shadow 0.15s ease, opacity 0.15s ease;
-}
-
-.row-card:hover {
-  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.08);
-}
-
-.row-card.off {
-  opacity: 0.62;
-}
-
-.row-acct {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
+  gap: var(--sp-3);
   min-width: 0;
 }
 
-.acct-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  color: #fff;
+.row-identity {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 16px;
-  flex: none;
-}
-
-.acct-title {
+  flex-direction: column;
   min-width: 0;
 }
 
-.acct-name {
-  font-size: 14.5px;
-  font-weight: 700;
+.row-name {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--c-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.acct-sub {
-  display: flex;
+.row-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-3);
+  gap: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
 }
 
-.acct-key {
+.row-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+}
+
+.fact dt {
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.fact dd.muted {
+  color: var(--c-ink-3);
+}
+
+.fact dd.fact-bad {
+  color: var(--c-bad);
+}
+
+.fact-extra {
+  margin-left: var(--sp-1);
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
   font-size: 11px;
-  background: #f1f3f7;
-  padding: 0 6px;
-  border-radius: 5px;
-  color: var(--ink-2);
-}
-
-.row-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: none;
-  min-width: 96px;
-}
-
-.row-switch {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: none;
-}
-
-.lbl {
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
-.val {
-  font-size: 13.5px;
-  color: var(--ink-2);
-}
-
-.val.none {
-  color: var(--ink-3);
-}
-
-.val.cred {
-  font-size: 12.5px;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jitter-tag {
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--brand-soft);
-  color: var(--brand);
-  margin-left: 4px;
-  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
 }
 
 .row-ops {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
+}
+
+/* ---------- 弹窗内部 ---------- */
+
+.form-row {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.form-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.form-row .shrink {
   flex: none;
 }
 
-.empty {
-  text-align: center;
-  padding: 40px 0;
-  color: var(--ink-2);
+.form-section {
+  margin: var(--sp-4) 0 var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--c-border);
 }
 
-.empty-sub {
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--ink-3);
+.form-section-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.form-section-note {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+  line-height: 1.5;
 }
 
 .field-hint {
-  font-size: 12px;
-  color: var(--ink-3);
-  margin-top: 5px;
-  line-height: 1.4;
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+  line-height: 1.5;
+}
+
+.form-error {
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--c-bad-border);
+  border-left: 3px solid var(--c-bad);
+  border-radius: var(--r-sm);
+  background: var(--c-bad-soft);
+  color: var(--c-bad);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.login-panel {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface-2);
+}
+
+.form-warn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--c-warn-border);
+  border-left: 3px solid var(--c-warn);
+  border-radius: var(--r-sm);
+  background: var(--c-warn-soft);
+  color: var(--c-ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* ---------- 目标好友 ---------- */
+
+.friends-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface-2);
+}
+
+.friends-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.friends-count {
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+}
+
+.friends-select {
   width: 100%;
 }
 
-:deep(.el-dialog__body .el-divider--horizontal) {
-  margin: 18px 0 16px;
+.friends-hint {
+  font-size: var(--fs-xs);
+  color: var(--c-brand);
+}
+
+/* ---------- 响应式：窄屏把每行折成卡片 ---------- */
+
+@media (max-width: 1100px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'main enabled'
+      'facts facts'
+      'ops ops';
+    gap: var(--sp-3);
+  }
+
+  .row-main {
+    grid-area: main;
+  }
+
+  .row-facts {
+    grid-area: facts;
+  }
+
+  .row-enabled {
+    grid-area: enabled;
+  }
+
+  .row-ops {
+    grid-area: ops;
+  }
+
+  .row-ops :deep(.el-button) {
+    flex: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .row {
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .row-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-row {
+    flex-direction: column;
+  }
 }
 </style>

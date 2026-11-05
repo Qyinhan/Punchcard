@@ -1,0 +1,306 @@
+/* =============================================================================
+   基础样式与共享布局工具
+   -----------------------------------------------------------------------------
+   只放全局重置、可访问性基线和跨页面复用的版式类；
+   组件私有样式一律写在各自 <style scoped> 中，避免全局类膨胀。
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* 100% 而非固定 px：尊重用户的浏览器字号设置 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /*
+   * 主框架（MainLayout）由内容区自己滚动，顶栏不再 sticky，
+   * 因此这里不再预留顶栏高度的 scroll-padding；
+   * 锚点滚动发生在 .main 内部，见 MainLayout 的 .main 规则。
+   */
+}
+
+body {
+  margin: 0;
+  /*
+   * 与 .shell 的 100dvh 保持一致：若这里用 100vh，移动端浏览器地址栏
+   * 收起前后单位不同，body 会比 shell 高，导致整页多出一条可滚动的空白。
+   */
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--c-bg);
+  color: var(--c-ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/*
+ * 选区颜色跟随主题：浏览器默认选区在深色底上偏暗，和靛蓝品牌色也不搭。
+ * 深色下用提亮品牌色做底 + 深色文字，保证选中文字仍然可读。
+ */
+::selection {
+  background: var(--c-brand);
+  color: #fff;
+}
+
+html.dark ::selection {
+  background: var(--c-brand);
+  color: #0b1220;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  color: var(--c-ink);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--c-brand);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+button {
+  font-family: inherit;
+  /* 去掉移动端 300ms 双击缩放等待 */
+  touch-action: manipulation;
+  /* 点击高亮交给 :active / :focus-visible，不用浏览器默认灰块 */
+  -webkit-tap-highlight-color: transparent;
+}
+
+a,
+[role='button'],
+label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---------- 键盘焦点：仅在键盘操作时显示，鼠标点击不出现 ---------- */
+
+:focus-visible {
+  outline: 2px solid var(--c-brand);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+/* 跳转链接：键盘用户第一个 Tab 即可跳到主内容 */
+.skip-link {
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  z-index: var(--z-overlay);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--c-brand);
+  /* 与主按钮一致：浅色下白字，深色下深字压在提亮的品牌色上 */
+  color: #fff;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  transform: translateY(-200%);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+html.dark .skip-link {
+  color: #0b1220;
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+  text-decoration: none;
+}
+
+/* ---------- 屏幕阅读器专用文本 ---------- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- 页面骨架 ---------- */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+/* 卡片：全站统一容器，靠边框而非阴影分层 */
+.card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-xs);
+}
+
+.card-pad {
+  padding: var(--sp-5);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.card-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.card-sub {
+  font-size: var(--fs-sm);
+  color: var(--c-ink-3);
+}
+
+/* ---------- 数字与代码：等宽字体避免跳动 ---------- */
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* ---------- 状态点 ---------- */
+
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--c-ink-4);
+  flex: none;
+}
+
+.dot.ok {
+  background: var(--c-ok);
+}
+
+.dot.bad {
+  background: var(--c-bad);
+}
+
+.dot.warn {
+  background: var(--c-warn);
+}
+
+/* ---------- 路由切换过渡（仅淡入，不位移，减少干扰） ---------- */
+
+.route-fade-enter-active {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.route-fade-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.route-fade-enter-from,
+.route-fade-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 滚动条 ---------- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--c-border-strong);
+  border: 3px solid transparent;
+  border-radius: var(--r-full);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--c-ink-4);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 尊重「减少动态效果」偏好 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .route-fade-enter-active,
+  .route-fade-leave-active {
+    transition: none;
+  }
+}
+
+/* ---------- 打印：去掉导航与阴影，保留内容 ---------- */
+
+@media print {
+  /* 打印一律用浅色，避免深色主题把整页墨水铺满 */
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .card {
+    box-shadow: none;
+  }
+}

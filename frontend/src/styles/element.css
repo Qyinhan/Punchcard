@@ -1,0 +1,526 @@
+/* =============================================================================
+   Element Plus 主题适配 — 双主题
+   -----------------------------------------------------------------------------
+   只做三件事：
+   1. 把 Element Plus 的 CSS 变量映射到 tokens.css 的令牌（唯一色彩来源）；
+   2. 深色下覆盖 Element Plus 官方暗色变量（官方值是通用灰，与本项目靛蓝语言不符）；
+   3. 少量结构性微调（密度、圆角、表格、对话框），不重写组件样式。
+
+   导入顺序（见 main.ts）：
+   element-plus/dist/index.css → element-plus/theme-chalk/dark/css-vars.css
+   → tokens.css → element.css → base.css
+   官方暗色文件在 :root 之外用 `html.dark` 提高优先级，因此本文件的深色覆盖
+   同样使用 `html.dark` 选择器，才能压过它。
+   ========================================================================== */
+
+/* =============================================================================
+   浅色主题（默认）
+   ========================================================================== */
+
+:root {
+  /* ---------- 主色阶：由 --c-brand 与白色按 10% 步进混合得到 ---------- */
+  --el-color-primary: var(--c-brand);
+  --el-color-primary-light-3: #847eed;
+  --el-color-primary-light-5: #a7a2f2;
+  --el-color-primary-light-7: #cac8f7;
+  --el-color-primary-light-8: #dcdafa;
+  --el-color-primary-light-9: #edecfc;
+  --el-color-primary-dark-2: #3f38b7;
+
+  /* ---------- 状态色 ---------- */
+  --el-color-success: var(--c-ok);
+  --el-color-success-light-3: #4fa089;
+  --el-color-success-light-5: #82bcab;
+  --el-color-success-light-7: #b4d7cd;
+  --el-color-success-light-8: #cde4dd;
+  --el-color-success-light-9: #e6f2ee;
+  --el-color-success-dark-2: #036046;
+
+  --el-color-warning: var(--c-warn);
+  --el-color-warning-light-3: #ca8753;
+  --el-color-warning-light-5: #daa984;
+  --el-color-warning-light-7: #e8cbb5;
+  --el-color-warning-light-8: #f0ddce;
+  --el-color-warning-light-9: #f8eee6;
+  --el-color-warning-dark-2: #904207;
+
+  --el-color-danger: var(--c-bad);
+  --el-color-danger-light-3: #d25977;
+  --el-color-danger-light-5: #de889e;
+  --el-color-danger-light-7: #ecb8c5;
+  --el-color-danger-light-8: #f2d0d8;
+  --el-color-danger-light-9: #f8e7ec;
+  --el-color-danger-dark-2: #980e30;
+
+  --el-color-error: var(--c-bad);
+  --el-color-info: var(--c-ink-3);
+  --el-color-info-light-3: #8f9dad;
+  --el-color-info-light-5: #b0bac7;
+  --el-color-info-light-7: #d0d7e0;
+  --el-color-info-light-8: #e1e6ec;
+  --el-color-info-light-9: #f0f3f6;
+  --el-color-info-dark-2: #4b5563;
+
+  /* ---------- 文本 ---------- */
+  --el-text-color-primary: var(--c-ink);
+  --el-text-color-regular: var(--c-ink-2);
+  --el-text-color-secondary: var(--c-ink-3);
+  --el-text-color-placeholder: var(--c-ink-3);
+  --el-text-color-disabled: var(--c-ink-disabled);
+
+  /* ---------- 背景与填充 ---------- */
+  --el-bg-color: var(--c-surface);
+  --el-bg-color-page: var(--c-bg);
+  --el-bg-color-overlay: var(--c-surface);
+  --el-fill-color: var(--c-surface-3);
+  --el-fill-color-light: var(--c-surface-2);
+  --el-fill-color-lighter: var(--c-surface-2);
+  --el-fill-color-extra-light: var(--c-surface-2);
+  --el-fill-color-dark: var(--c-surface-3);
+  --el-fill-color-darker: var(--c-border);
+  --el-fill-color-blank: var(--c-surface);
+
+  /* ---------- 边框 ---------- */
+  --el-border-color: var(--c-border-strong);
+  --el-border-color-light: var(--c-border);
+  --el-border-color-lighter: var(--c-border);
+  --el-border-color-extra-light: var(--c-border);
+  --el-border-color-dark: var(--c-border-strong);
+  --el-border-color-darker: var(--c-ink-4);
+  --el-border-radius-base: var(--r-md);
+  --el-border-radius-small: var(--r-sm);
+  --el-border-radius-round: var(--r-full);
+
+  /* ---------- 字体与密度 ---------- */
+  --el-font-family: var(--font-sans);
+  --el-font-size-base: var(--fs-base);
+  --el-font-size-small: var(--fs-sm);
+  --el-font-size-extra-small: var(--fs-xs);
+  --el-component-size: 34px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 40px;
+
+  /* ---------- 阴影 ---------- */
+  --el-box-shadow: var(--sh-md);
+  --el-box-shadow-light: var(--sh-sm);
+  --el-box-shadow-lighter: var(--sh-xs);
+  --el-box-shadow-dark: var(--sh-lg);
+
+  /* ---------- 组件局部变量 ---------- */
+  --el-table-header-bg-color: var(--c-surface-2);
+  --el-table-header-text-color: var(--c-ink-3);
+  --el-table-text-color: var(--c-ink-2);
+  --el-table-border-color: var(--c-border);
+  --el-table-row-hover-bg-color: var(--c-brand-softer);
+  --el-table-current-row-bg-color: var(--c-brand-soft);
+
+  --el-dialog-padding-primary: var(--sp-5);
+  --el-dialog-border-radius: var(--r-lg);
+  --el-messagebox-border-radius: var(--r-lg);
+  --el-popover-border-radius: var(--r-md);
+  --el-disabled-bg-color: var(--c-surface-3);
+  --el-disabled-text-color: var(--c-ink-disabled);
+  --el-disabled-border-color: var(--c-border);
+}
+
+/* =============================================================================
+   深色主题
+   -----------------------------------------------------------------------------
+   官方 dark/css-vars.css 给的是 Element Plus 自带的蓝 + 中性灰，与「靛蓝科技」
+   不一致，且 --el-bg-color-page:#0a0a0a 这类纯黑会与 #0B1220 撞色。
+   这里全部重新映射，色阶按「品牌色与页面底色混合」重新计算，保证深色下的
+   按钮、标签、提示条仍是同一套视觉语言，而不是官方默认的蓝色。
+   ============================================================================= */
+
+html.dark {
+  /* ---------- 主色阶：品牌色 #818cf8 与页面底色 #0b1220 按 10% 步进混合 ---------- */
+  --el-color-primary: var(--c-brand);
+  --el-color-primary-light-3: #5e67b7;
+  --el-color-primary-light-5: #464f8c;
+  --el-color-primary-light-7: #2e3761;
+  --el-color-primary-light-8: #232a4b;
+  --el-color-primary-light-9: #171e36;
+  --el-color-primary-dark-2: #9aa3f9;
+
+  /* ---------- 状态色 ---------- */
+  --el-color-success: var(--c-ok);
+  --el-color-success-light-3: #289975;
+  --el-color-success-light-5: #20725c;
+  --el-color-success-light-7: #174c44;
+  --el-color-success-light-8: #133938;
+  --el-color-success-light-9: #0f252c;
+  --el-color-success-dark-2: #5ddcad;
+
+  --el-color-warning: var(--c-warn);
+  --el-color-warning-light-3: #b38b23;
+  --el-color-warning-light-5: #836822;
+  --el-color-warning-light-7: #534621;
+  --el-color-warning-light-8: #3b3521;
+  --el-color-warning-light-9: #232320;
+  --el-color-warning-dark-2: #fccc50;
+
+  --el-color-danger: var(--c-bad);
+  --el-color-danger-light-3: #b35467;
+  --el-color-danger-light-5: #834252;
+  --el-color-danger-light-7: #532e3e;
+  --el-color-danger-light-8: #3b2534;
+  --el-color-danger-light-9: #231b2a;
+  --el-color-danger-dark-2: #fc8d9d;
+
+  --el-color-error: var(--c-bad);
+  --el-color-info: var(--c-ink-3);
+  --el-color-info-light-3: #6a7688;
+  --el-color-info-light-5: #55606f;
+  --el-color-info-light-7: #3d4757;
+  --el-color-info-light-8: #303a49;
+  --el-color-info-light-9: #232c3a;
+  --el-color-info-dark-2: #a3aebd;
+
+  /* ---------- 文本 ---------- */
+  --el-text-color-primary: var(--c-ink);
+  --el-text-color-regular: var(--c-ink-2);
+  --el-text-color-secondary: var(--c-ink-3);
+  --el-text-color-placeholder: var(--c-ink-3);
+  --el-text-color-disabled: var(--c-ink-disabled);
+
+  /* ---------- 背景与填充 ---------- */
+  --el-bg-color: var(--c-surface);
+  --el-bg-color-page: var(--c-bg);
+  --el-bg-color-overlay: var(--c-surface);
+  --el-fill-color: var(--c-surface-3);
+  --el-fill-color-light: var(--c-surface-2);
+  --el-fill-color-lighter: var(--c-surface-2);
+  --el-fill-color-extra-light: var(--c-surface-2);
+  --el-fill-color-dark: var(--c-surface-3);
+  --el-fill-color-darker: var(--c-border-strong);
+  --el-fill-color-blank: var(--c-surface);
+
+  /* 遮罩：深色下要比浅色更重，才能压住明亮的卡片 */
+  --el-mask-color: rgb(2 6 23 / 72%);
+  --el-mask-color-extra-light: rgb(2 6 23 / 40%);
+
+  /* ---------- 边框 ---------- */
+  --el-border-color: var(--c-border-strong);
+  --el-border-color-light: var(--c-border);
+  --el-border-color-lighter: var(--c-border);
+  --el-border-color-extra-light: var(--c-border);
+  --el-border-color-dark: var(--c-border-strong);
+  --el-border-color-darker: var(--c-ink-4);
+
+  /* ---------- 阴影：深色下需要更重的黑色投影才有分层感 ---------- */
+  --el-box-shadow: var(--sh-md);
+  --el-box-shadow-light: var(--sh-sm);
+  --el-box-shadow-lighter: var(--sh-xs);
+  --el-box-shadow-dark: var(--sh-lg);
+
+  /* ---------- 组件局部变量 ---------- */
+  --el-table-header-bg-color: var(--c-surface-2);
+  --el-table-header-text-color: var(--c-ink-3);
+  --el-table-text-color: var(--c-ink-2);
+  --el-table-border-color: var(--c-border);
+  --el-table-row-hover-bg-color: var(--c-surface-3);
+  --el-table-current-row-bg-color: var(--c-brand-soft);
+
+  --el-disabled-bg-color: var(--c-surface-2);
+  --el-disabled-text-color: var(--c-ink-disabled);
+  --el-disabled-border-color: var(--c-border);
+  --el-button-disabled-text-color: var(--c-ink-disabled);
+
+  /* Element Plus 空状态插图是固定浅色 PNG 风格的 SVG，深色下会发白 */
+  --el-empty-fill-color-0: var(--c-surface);
+  --el-empty-fill-color-1: #24334a;
+  --el-empty-fill-color-2: #1f2c40;
+  --el-empty-fill-color-3: #2b3a52;
+  --el-empty-fill-color-4: #334155;
+  --el-empty-fill-color-5: #1b2536;
+  --el-empty-fill-color-6: #2f3d55;
+  --el-empty-fill-color-7: #263346;
+  --el-empty-fill-color-8: #3a4a63;
+  --el-empty-fill-color-9: var(--c-surface-2);
+
+  --el-card-bg-color: var(--c-surface);
+}
+
+/* ============================== 按钮 ============================== */
+
+.el-button {
+  font-weight: 500;
+  border-radius: var(--r-md);
+}
+
+/* 图标与文字间距交给 flex gap，避免依赖 &nbsp; 占位 */
+.el-button > .el-icon + span,
+.el-button > span + .el-icon {
+  margin-left: 0;
+}
+
+.el-button:not(.is-text):not(.is-link) {
+  box-shadow: var(--sh-xs);
+}
+
+.el-button.is-text,
+.el-button.is-link {
+  box-shadow: none;
+}
+
+/* 键盘聚焦统一走全局 :focus-visible 规则，这里去掉 Element Plus 的聚焦描边叠加 */
+.el-button:focus-visible {
+  outline: 2px solid var(--c-brand);
+  outline-offset: 2px;
+}
+
+/* 主按钮：浅色下白字压在 #4F46E5 上（5.9:1）；深色下品牌色被提亮，
+   白字对比不足，改用深色文字压在亮靛蓝上（约 8.9:1）。 */
+.el-button--primary {
+  --el-button-text-color: #ffffff;
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-text-color: #ffffff;
+}
+
+html.dark .el-button--primary {
+  --el-button-text-color: #0b1220;
+  --el-button-hover-text-color: #0b1220;
+  --el-button-active-text-color: #0b1220;
+  --el-button-disabled-text-color: rgb(11 18 32 / 60%);
+}
+
+/* 深色下 plain 按钮的默认底色是透明的，压在卡片上会显得「缺一块」，
+   给一层极浅的品牌色底，保证与浅色主题的观感一致。 */
+html.dark .el-button--primary.is-plain {
+  --el-button-bg-color: var(--c-brand-soft);
+  --el-button-border-color: var(--c-brand-border);
+}
+
+/* ============================== 表单 ============================== */
+
+.el-form-item__label {
+  font-weight: 500;
+  color: var(--c-ink-2);
+}
+
+.el-form-item {
+  margin-bottom: var(--sp-4);
+}
+
+.el-input__wrapper,
+.el-textarea__inner {
+  box-shadow: 0 0 0 1px var(--c-border-strong) inset;
+}
+
+.el-input__wrapper:hover,
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--c-ink-4) inset;
+}
+
+.el-input__wrapper.is-focus,
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 2px var(--c-brand) inset;
+}
+
+/* 校验失败：同时改边框与底色，避免只靠颜色区分（配色对比度更高） */
+.el-form-item.is-error .el-input__wrapper,
+.el-form-item.is-error .el-textarea__inner {
+  box-shadow: 0 0 0 1px var(--c-bad) inset;
+  background: var(--c-bad-soft);
+}
+
+.el-form-item__error {
+  padding-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+/* 深色下输入框需要显式的背景色：Windows / Linux 的原生控件在
+   color-scheme: dark 下仍可能保留浅色底，导致浅字压浅底。
+   文字色不在此覆盖——Element Plus 已由 --el-text-color-regular 派生，
+   两套主题各自取 --c-ink-2，保持一致。 */
+html.dark .el-input__wrapper,
+html.dark .el-textarea__inner {
+  background-color: var(--c-surface-2);
+}
+
+/* 原生 select（含 Element Plus 内部使用原生 select 的场景） */
+html.dark select {
+  background-color: var(--c-surface-2);
+  color: var(--c-ink);
+}
+
+/* ============================== 表格 ============================== */
+
+.el-table {
+  --el-table-header-bg-color: var(--c-surface-2);
+  --el-table-bg-color: var(--c-surface);
+  --el-table-tr-bg-color: var(--c-surface);
+  font-size: var(--fs-base);
+}
+
+.el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.02em;
+  color: var(--c-ink-3);
+}
+
+.el-table .el-table__cell {
+  padding: 10px 0;
+}
+
+.el-table__empty-text {
+  color: var(--c-ink-3);
+}
+
+/* 固定列会复制一份背景，深色下若不覆盖会露出白色 */
+html.dark .el-table__fixed,
+html.dark .el-table__fixed-right {
+  background-color: var(--c-surface);
+}
+
+/* ============================== 对话框 / 抽屉 / 弹层 ============================== */
+
+.el-dialog {
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-lg);
+  /* 小屏下不超出视口，内容自己滚动 */
+  max-width: calc(100vw - var(--sp-6));
+  max-height: calc(100vh - var(--sp-8));
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface);
+}
+
+.el-dialog__body {
+  /* 长表单（如账户编辑）在弹窗内滚动，页脚按钮始终可见 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.el-dialog__header {
+  padding: var(--sp-5) var(--sp-5) 0;
+  margin-right: 0;
+}
+
+.el-dialog__title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.el-dialog__body {
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.el-dialog__footer {
+  padding: var(--sp-3) var(--sp-5) var(--sp-5);
+}
+
+.el-dialog__headerbtn {
+  top: var(--sp-4);
+  right: var(--sp-4);
+  width: 32px;
+  height: 32px;
+}
+
+/* 下拉菜单、气泡、消息提示：深色下需要边框才分得清层级 */
+html.dark .el-popper,
+html.dark .el-dropdown__popper,
+html.dark .el-select__popper {
+  border-color: var(--c-border);
+}
+
+html.dark .el-dropdown-menu {
+  background: var(--c-surface);
+}
+
+html.dark .el-dropdown-menu__item:not(.is-disabled):hover,
+html.dark .el-dropdown-menu__item:not(.is-disabled):focus {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+
+html.dark .el-message-box {
+  background: var(--c-surface);
+  border-color: var(--c-border);
+}
+
+html.dark .el-message-box__title,
+html.dark .el-message-box__message {
+  color: var(--c-ink);
+}
+
+html.dark .el-message {
+  background: var(--c-surface);
+  border-color: var(--c-border);
+  color: var(--c-ink-2);
+}
+
+html.dark .el-popover.el-popper {
+  background: var(--c-surface);
+  border-color: var(--c-border);
+  color: var(--c-ink-2);
+}
+
+/* ============================== 其他 ============================== */
+
+.el-tag {
+  border-radius: var(--r-sm);
+  font-weight: 500;
+}
+
+.el-card {
+  border-radius: var(--r-lg);
+  border-color: var(--c-border);
+  box-shadow: var(--sh-xs);
+  background: var(--c-surface);
+}
+
+.el-pagination {
+  --el-pagination-button-height: 30px;
+  font-weight: 400;
+}
+
+.el-pagination.is-background .el-pager li {
+  border-radius: var(--r-sm);
+}
+
+.el-message {
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-md);
+}
+
+.el-switch {
+  --el-switch-on-color: var(--c-brand);
+}
+
+.el-divider__text {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--c-ink-3);
+  background: var(--c-surface);
+}
+
+.el-empty {
+  --el-empty-padding: var(--sp-8) 0;
+}
+
+/* 触屏设备放大可点击区域，满足 44px 触控目标 */
+@media (pointer: coarse) {
+  :root {
+    --el-component-size: 40px;
+    --el-component-size-small: 34px;
+  }
+
+  /*
+   * 按钮高度是 Element Plus 写死的（默认 32px、small 24px），不跟随
+   * --el-component-size，所以上面那组变量对按钮无效，必须显式抬高。
+   * 用 min-height 而非 height：各尺寸变体仍按自身高度排版，只在触屏下兜底。
+   */
+  .el-button {
+    min-height: 40px;
+  }
+
+  /* 文字链接按钮原本只有 20px 高，横向也给一点内边距扩大命中区 */
+  .el-button.is-link,
+  .el-button.is-text {
+    padding-inline: var(--sp-2);
+  }
+}

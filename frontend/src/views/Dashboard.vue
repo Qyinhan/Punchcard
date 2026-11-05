@@ -1,473 +1,529 @@
-<template>
-  <div>
-    <div class="greet card">
-      <div class="greet-left">
-        <div class="greet-hi">{{ greeting }} <span class="greet-emoji">👋</span></div>
-        <div class="greet-date mono">{{ today }}</div>
-        <p class="greet-msg">
-          {{ todayStatsText }}
-        </p>
-      </div>
-      <div class="greet-right">
-        <button class="punch" :class="{ done: allDone && accounts.length > 0 }" @click="goCheckin">
-          <el-icon :size="16" class="punch-icon"><component :is="allDone ? CircleCheckFilled : Aim" /></el-icon>
-          <span>{{ allDone && accounts.length > 0 ? '今日已全部完成' : '去签到' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="stats">
-      <div class="stat card" v-for="s in statsList" :key="s.label">
-        <div class="stat-num mono" :style="{ color: s.color }">{{ s.value }}</div>
-        <div class="stat-label">{{ s.label }}</div>
-      </div>
-    </div>
-
-    <div class="row2">
-      <div class="card tl">
-        <div class="card-head">
-          <span class="card-title">最近签到动态</span>
-          <span class="card-sub">最新 8 条执行记录</span>
-        </div>
-
-        <div v-if="timeline.length" class="tl-list">
-          <div v-for="(item, i) in timeline" :key="i" class="tl-item">
-            <div class="tl-time mono">{{ fmtDateTime(item.executed_at) }}</div>
-            <div class="tl-rail">
-              <span class="tl-dot" :class="item.status === 'success' ? 'ok' : 'bad'"></span>
-              <span v-if="i < timeline.length - 1" class="tl-line"></span>
-            </div>
-            <div class="tl-body">
-              <div class="tl-head">
-                <span class="tl-name">{{ item.account_name }}</span>
-                <span class="tl-tag">{{ platformName(plugins, item.platform) }}</span>
-                <span class="tl-src" :class="item.source">{{ item.source === 'auto' ? '定时' : '手动' }}</span>
-              </div>
-              <div class="tl-msg">{{ item.message || (item.status === 'success' ? '签到成功' : '签到失败') }}</div>
-            </div>
-          </div>
-        </div>
-        <div v-else class="empty">
-          <p>还没有签到记录</p>
-          <p class="empty-sub">添加账户并执行签到（自动定时或手动触发）后，这里会展示执行记录</p>
-        </div>
-      </div>
-
-      <div class="card week">
-        <div class="card-head">
-          <span class="card-title">运行概况</span>
-          <span class="card-sub">今日与近 7 天</span>
-        </div>
-        <div class="week-grid">
-          <div class="week-cell">
-            <div class="week-val mono ok">{{ stats.today_success ?? 0 }}</div>
-            <div class="week-label">今日成功</div>
-          </div>
-          <div class="week-cell">
-            <div class="week-val mono bad">{{ stats.today_failed ?? 0 }}</div>
-            <div class="week-label">今日失败</div>
-          </div>
-          <div class="week-cell">
-            <div class="week-val mono">{{ stats.week_success ?? 0 }}</div>
-            <div class="week-label">近 7 天成功</div>
-          </div>
-          <div class="week-cell">
-            <div class="week-val mono" style="color: var(--brand)">{{ stats.plugin_count ?? 0 }}</div>
-            <div class="week-label">已装插件</div>
-          </div>
-        </div>
-        <div class="week-bar">
-          <div class="week-bar-in" :style="{ width: enabledRate + '%' }"></div>
-          <span class="week-bar-label">账户启用率 {{ enabledRate }}%</span>
-        </div>
-      </div>
-    </div>
-  </div>
-</template>
-
-<script setup>
-import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CircleCheckFilled, Aim } from '@element-plus/icons-vue'
-import { getStats, getLogs, getPlugins, getAccounts } from '../api'
-import { platformName, fmtDateTime, WEEK_NAMES } from '../utils/format'
+import { ArrowRight, Refresh, VideoPlay } from '@element-plus/icons-vue'
 
-const router = useRouter()
+import EmptyState from '../components/EmptyState.vue'
+import PageHeader from '../components/PageHeader.vue'
+import PlatformBadge from '../components/PlatformBadge.vue'
+import StatusTag from '../components/StatusTag.vue'
+import { getAccounts, triggerCheckin } from '../api/accounts'
+import { getStats } from '../api/dashboard'
+import { getLogs } from '../api/logs'
+import { getPlugins } from '../api/plugins'
+import { errorMessage } from '../utils/confirm'
+import { fmtDateTime, fmtDuration } from '../utils/format'
+import { waitForJob } from '../utils/jobs'
+import type { Account, CheckinJobResult, CheckinLog, DashboardStats, Plugin } from '../types'
 
-const stats = ref({})
-const timeline = ref([])
-const plugins = ref([])
-const accounts = ref([])
+const stats = ref<DashboardStats | null>(null)
+const logs = ref<CheckinLog[]>([])
+const plugins = ref<Plugin[]>([])
+const accounts = ref<Account[]>([])
+const loading = ref(true)
+const loadError = ref('')
+/** 正在手动签到的账户 id，用于按钮 loading 与防重复点击。 */
+const checkingId = ref<number | null>(null)
 
-// 依据当前小时生成问候语
-const greeting = computed(() => {
-  const h = new Date().getHours()
-  if (h < 6) return '夜深了'
-  if (h < 12) return '早上好'
-  if (h < 18) return '下午好'
-  return '晚上好'
-})
-
-// 生成「XXXX 年 X 月 X 日 · 周X」格式的今天日期
-const today = computed(() => {
-  const d = new Date()
-  const week = WEEK_NAMES[d.getDay()]
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${week}`
-})
-
-// 顶部四个统计卡片
-const statsList = computed(() => [
-  { label: '账户总数', value: stats.value.account_total ?? 0, color: 'var(--brand)' },
-  { label: '已启用账户', value: stats.value.account_enabled ?? 0, color: 'var(--ok)' },
-  { label: '今日签到成功', value: stats.value.today_success ?? 0, color: 'var(--ok)' },
-  { label: '今日签到失败', value: stats.value.today_failed ?? 0, color: 'var(--bad)' },
-])
-
-// 账户启用率（0~100），无账户时为 0
-const enabledRate = computed(() => {
-  const t = stats.value.account_total ?? 0
-  if (!t) return 0
-  return Math.round(((stats.value.account_enabled ?? 0) / t) * 100)
-})
-
-// 「今日已全部完成」判断：有已启用账户，且今日成功数 >= 已启用账户数，且无失败记录
-const allDone = computed(() => {
-  const enabledCount = stats.value.account_enabled ?? 0
-  const successCount = stats.value.today_success ?? 0
-  const failedCount = stats.value.today_failed ?? 0
-  return enabledCount > 0 && successCount >= enabledCount && failedCount === 0
-})
-
-// 展示用的今日执行摘要文案（无账户时给引导提示）
-const todayStatsText = computed(() => {
-  const s = stats.value
-  const all = s.account_total ?? 0
-  if (!all) return '还没有账户，先去「账户管理」添加第一个平台的账户吧。'
-  return `当前共管理 ${all} 个账户（已启用 ${s.account_enabled ?? 0} 个），今日执行 ${s.today_total ?? 0} 次签到，成功 ${s.today_success ?? 0} 次。`
-})
-
-// 平台 key -> 插件展示名；未知平台回退显示 key 本身（复用通用工具）
-const goCheckin = () => router.push('/accounts')
-
-// 并行拉取统计、最近日志、插件与账户，任一失败统一提示
-const load = async () => {
+const load = async (): Promise<void> => {
+  loading.value = true
+  loadError.value = ''
   try {
-    const [s, logsPage, pls, accs] = await Promise.all([
+    const [s, page, pls, accs] = await Promise.all([
       getStats(),
       getLogs({ page_size: 8 }),
       getPlugins(),
       getAccounts(),
     ])
     stats.value = s
-    timeline.value = logsPage.items
+    logs.value = page.items
     plugins.value = pls
     accounts.value = accs
-  } catch (e) {
-    ElMessage.error(e.message)
+  } catch (error) {
+    loadError.value = errorMessage(error, '加载概览数据失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+/**
+ * 今日签到进度：已启用账户中「今日已有确定结果」的账户比例。
+ *
+ * 用 today_completed_accounts（成功 + 部分完成 + 状态未知，按账户去重）而不是
+ * today_success（执行次数）：部分完成说明外部动作已发生过，不能引导用户再跑一次；
+ * 同一账户手动补跑一次也不应让完成度超过 100%。
+ */
+const progress = computed(() => {
+  const total = stats.value?.account_enabled ?? 0
+  const done = stats.value?.today_completed_accounts ?? 0
+  const rate = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+  return { total, done, rate }
+})
+
+/** 调度器的真实状态；未运行就明确显示未运行，不写死「运行中」。 */
+const scheduler = computed(() => stats.value?.scheduler ?? null)
+
+const schedulerNextRun = computed(() => {
+  const raw = scheduler.value?.next_run_at
+  return raw && raw.length >= 16 ? raw.slice(11, 16) : ''
+})
+
+/** 主要指标：仅展示后端真实返回的数字，并明确每个数字的口径。 */
+const metrics = computed(() => {
+  const s = stats.value
+  const skipped = s?.today_skipped ?? 0
+  const partial = s?.today_partial ?? 0
+  return [
+    {
+      key: 'accounts',
+      label: '账户总数',
+      value: s?.account_total ?? 0,
+      note: `已启用 ${s?.account_enabled ?? 0}`,
+    },
+    {
+      key: 'done',
+      label: '今日完成账户',
+      value: s?.today_completed_accounts ?? 0,
+      note:
+        partial > 0
+          ? `成功执行 ${s?.today_success ?? 0} 次，部分完成 ${partial} 次`
+          : `今日成功执行 ${s?.today_success ?? 0} 次`,
+      tone: 'ok' as const,
+    },
+    {
+      key: 'failed',
+      label: '今日失败',
+      value: s?.today_failed ?? 0,
+      note: skipped > 0 ? `另有 ${skipped} 次错过窗口已跳过` : '暂无失败记录',
+      tone: 'bad' as const,
+    },
+    {
+      key: 'week',
+      label: '近 7 天成功',
+      value: s?.week_success ?? 0,
+      note: `已加载 ${s?.plugin_count ?? 0} 个平台插件`,
+    },
+  ]
+})
+
+/** 已启用且支持手动签到的账户（停用账户仍可查看，但不在此处触发签到）。 */
+const activeAccounts = computed(() => accounts.value.filter((item) => item.enabled).slice(0, 6))
+
+const doCheckin = async (account: Account): Promise<void> => {
+  checkingId.value = account.id
+  try {
+    const { job_id } = await triggerCheckin(account.id)
+    const job = await waitForJob<CheckinJobResult>(job_id)
+    const result = job.result
+    if (result?.status === 'success') ElMessage.success(`「${account.name}」签到成功`)
+    else if (result?.status === 'skipped') ElMessage.warning(`「${account.name}」本次已跳过：${result.message}`)
+    else ElMessage.warning(`「${account.name}」签到失败：${result?.message || '请查看执行记录'}`)
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '签到失败'))
+  } finally {
+    checkingId.value = null
   }
 }
 
 onMounted(load)
 </script>
 
+<template>
+  <div class="page">
+    <PageHeader title="概览" description="今日签到进度、账户状态与最近执行记录。">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <!-- 纯跳转用链接：支持中键/新标签页打开 -->
+        <el-button tag="router-link" to="/accounts" type="primary" :icon="VideoPlay">
+          去签到
+        </el-button>
+      </template>
+    </PageHeader>
+
+    <div v-if="loadError" class="alert" role="alert">
+      <span>{{ loadError }}</span>
+      <el-button size="small" @click="load">重试</el-button>
+    </div>
+
+    <!-- 指标区 -->
+    <section class="metrics" aria-label="关键指标">
+      <article v-for="m in metrics" :key="m.key" class="metric card">
+        <p class="metric-label">{{ m.label }}</p>
+        <p class="metric-value mono" :class="m.tone">{{ m.value }}</p>
+        <p class="metric-note">{{ m.note }}</p>
+      </article>
+    </section>
+
+    <div class="grid">
+      <!-- 今日进度 -->
+      <section class="card progress-card" aria-labelledby="progress-title">
+        <div class="card-head">
+          <h2 id="progress-title" class="card-title">今日签到进度</h2>
+          <span class="card-sub">
+            {{ progress.total ? `${progress.done} / ${progress.total} 个启用账户已完成` : '暂无启用账户' }}
+          </span>
+        </div>
+
+        <!-- 调度状态来自后端真实指标；拿不到时明确显示「未知」，绝不写死运行中 -->
+        <p class="sched-status" :class="scheduler?.running ? 'is-on' : 'is-off'">
+          <span class="sched-dot" aria-hidden="true"></span>
+          <span>{{
+            scheduler === null
+              ? '调度状态未知'
+              : scheduler.running
+                ? '调度器运行中'
+                : '调度器未运行'
+          }}</span>
+          <span v-if="schedulerNextRun" class="sched-meta">下次扫描 {{ schedulerNextRun }}</span>
+          <span v-if="scheduler?.active_runs" class="sched-meta">
+            正在执行 {{ scheduler.active_runs }} 个
+          </span>
+        </p>
+
+        <div class="progress-body">
+          <div
+            class="progress-track"
+            role="progressbar"
+            :aria-valuenow="progress.rate"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-label="`今日签到完成度 ${progress.rate}%`"
+          >
+            <div class="progress-fill" :style="{ width: `${progress.rate}%` }"></div>
+          </div>
+          <p class="progress-value mono">{{ progress.rate }}%</p>
+        </div>
+
+        <div v-if="activeAccounts.length" class="quick-list">
+          <div v-for="account in activeAccounts" :key="account.id" class="quick-row">
+            <PlatformBadge :platform="account.platform" :plugins="plugins" :show-name="false" size="sm" />
+            <div class="quick-main">
+              <span class="quick-name">{{ account.name }}</span>
+              <span class="quick-meta">
+                每日 {{ account.schedule_time }} · 上次
+                {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未签到' }}
+              </span>
+            </div>
+            <el-button
+              size="small"
+              :loading="checkingId === account.id"
+              :disabled="checkingId !== null && checkingId !== account.id"
+              @click="doCheckin(account)"
+            >
+              签到
+            </el-button>
+          </div>
+        </div>
+
+        <EmptyState
+          v-else-if="!loading"
+          compact
+          title="还没有可签到的账户"
+          description="添加账户并启用后，可在这里一键签到。"
+        >
+          <el-button tag="router-link" to="/accounts" type="primary" size="small">新增账户</el-button>
+        </EmptyState>
+      </section>
+
+      <!-- 最近动态 -->
+      <section class="card" aria-labelledby="recent-title">
+        <div class="card-head">
+          <h2 id="recent-title" class="card-title">最近签到动态</h2>
+          <el-button tag="router-link" to="/logs" link type="primary">
+            查看全部
+            <el-icon :size="12"><ArrowRight /></el-icon>
+          </el-button>
+        </div>
+
+        <ul v-if="logs.length" class="timeline">
+          <li v-for="item in logs" :key="item.id" class="timeline-item">
+            <span class="timeline-dot" :class="item.status" aria-hidden="true"></span>
+            <div class="timeline-body">
+              <div class="timeline-head">
+                <span class="timeline-name">{{ item.account_name }}</span>
+                <PlatformBadge :platform="item.platform" :plugins="plugins" size="sm" />
+                <StatusTag :status="item.status" />
+              </div>
+              <p class="timeline-msg">{{ item.message || (item.status === 'success' ? '签到成功' : '签到失败') }}</p>
+              <p class="timeline-meta mono">
+                {{ fmtDateTime(item.executed_at) }} · {{ item.source === 'auto' ? '定时' : '手动' }} ·
+                {{ fmtDuration(item.duration_ms) }}
+              </p>
+            </div>
+          </li>
+        </ul>
+
+        <EmptyState
+          v-else-if="!loading"
+          title="还没有签到记录"
+          description="手动触发一次签到，或等待定时任务执行后，这里会显示执行结果。"
+        >
+          <el-button tag="router-link" to="/accounts" size="small">前往账户</el-button>
+        </EmptyState>
+      </section>
+    </div>
+  </div>
+</template>
+
 <style scoped>
-.greet {
+.alert {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  background: linear-gradient(135deg, #ffffff 0%, #f4f6ff 100%);
-  padding: 24px 26px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-bad-border);
+  border-left: 3px solid var(--c-bad);
+  border-radius: var(--r-sm);
+  background: var(--c-bad-soft);
+  color: var(--c-bad);
+  font-size: var(--fs-sm);
 }
 
-.greet-hi {
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+/* ---------- 指标 ---------- */
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-4);
 }
 
-.wave {
-  cursor: default;
+.metric {
+  padding: var(--sp-4) var(--sp-5);
 }
 
-.greet-emoji {
-  font-size: 24px;
-  vertical-align: -2px;
+.metric-label {
+  font-size: var(--fs-sm);
+  color: var(--c-ink-3);
 }
 
-.greet-date {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--ink-3);
-}
-
-.greet-msg {
-  margin-top: 10px;
-  font-size: 13.5px;
-  color: var(--ink-2);
-  max-width: 520px;
-  line-height: 1.6;
-}
-
-.punch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 11px 22px;
-  border: none;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #5c79ff 0%, #4f6bff 100%);
-  color: #fff;
-  font-size: 14px;
+.metric-value {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-3xl);
   font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 8px 20px rgba(79, 107, 255, 0.32);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  line-height: 1.15;
+  color: var(--c-ink);
 }
 
-.punch:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 26px rgba(79, 107, 255, 0.42);
+.metric-value.ok {
+  color: var(--c-ok);
 }
 
-.punch.done {
-  background: linear-gradient(135deg, #34d399 0%, #10b981 100%);
-  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.3);
+.metric-value.bad {
+  color: var(--c-bad);
 }
 
-.punch.done:hover {
-  box-shadow: 0 12px 26px rgba(16, 185, 129, 0.4);
+.metric-note {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
 }
 
-.punch-icon {
-  flex: none;
-}
+/* ---------- 双栏 ---------- */
 
-.stats {
+.grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 16px;
-  margin-top: 16px;
-}
-
-.stat {
-  padding: 18px 20px;
-}
-
-.stat-num {
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.1;
-}
-
-.stat-label {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--ink-3);
-}
-
-.row2 {
-  display: grid;
-  grid-template-columns: 1fr 300px;
-  gap: 16px;
-  margin-top: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-4);
   align-items: start;
 }
 
-.card-head {
+/* ---------- 进度卡 ---------- */
+
+.sched-status {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5) 0;
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
 }
 
-.card-title {
-  font-size: 15px;
-  font-weight: 700;
+.sched-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: currentcolor;
 }
 
-.card-sub {
-  font-size: 12px;
-  color: var(--ink-3);
+.sched-status.is-on {
+  color: var(--c-ok);
 }
 
-.tl-list {
+.sched-status.is-off {
+  color: var(--c-warn);
+}
+
+.sched-meta {
+  color: var(--c-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-body {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+}
+
+.progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--c-surface-3);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--c-brand);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+
+.progress-value {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.quick-list {
   display: flex;
   flex-direction: column;
+  padding: var(--sp-2) var(--sp-5) var(--sp-4);
 }
 
-.tl-item {
-  display: grid;
-  grid-template-columns: 96px 24px 1fr;
-  align-items: start;
-  padding: 8px 0;
-}
-
-.tl-time {
-  font-size: 12px;
-  color: var(--ink-3);
-  line-height: 20px;
-  padding-top: 2px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.tl-rail {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  height: 100%;
-  padding-top: 6px;
-}
-
-.tl-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  z-index: 1;
-}
-
-.tl-dot.ok {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
-}
-
-.tl-dot.bad {
-  background: var(--bad);
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
-}
-
-.tl-line {
-  position: absolute;
-  top: 18px;
-  bottom: -10px;
-  width: 2px;
-  background: var(--line);
-}
-
-.tl-body {
-  min-width: 0;
-  padding: 0 0 16px 4px;
-  border-bottom: 1px dashed var(--line);
-}
-
-.tl-item:last-child .tl-body {
-  border-bottom: none;
-}
-
-.tl-head {
+.quick-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--c-border);
 }
 
-.tl-name {
-  font-size: 14px;
-  font-weight: 600;
+.quick-row:first-child {
+  border-top: 0;
 }
 
-.tl-tag {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--brand-soft);
-  color: var(--brand);
+.quick-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
-.tl-src {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: #f1f3f7;
-  color: var(--ink-2);
-}
-
-.tl-src.auto {
-  background: #e8f7f1;
-  color: var(--ok);
-}
-
-.tl-msg {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--ink-3);
+.quick-name {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--c-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.empty {
-  text-align: center;
-  padding: 34px 0;
-  color: var(--ink-2);
-  font-size: 14px;
+.quick-meta {
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
 }
 
-.empty-sub {
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--ink-3);
+/* ---------- 时间线 ---------- */
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-2) var(--sp-5) var(--sp-4);
 }
 
-.week-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-
-.week-cell {
-  text-align: center;
-}
-
-.week-val {
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.week-label {
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
-.week-bar {
+.timeline-item {
   position: relative;
-  margin-top: 18px;
-  height: 8px;
-  border-radius: 999px;
-  background: #eef0f4;
-  overflow: hidden;
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
 }
 
-.week-bar-in {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #5c79ff, var(--brand));
-  transition: width 0.5s ease;
+/* 用左侧竖线串起时间线，最后一项不画线 */
+.timeline-item:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 22px;
+  bottom: -6px;
+  width: 1px;
+  background: var(--c-border);
 }
 
-.week-bar-label {
-  display: block;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--ink-3);
+.timeline-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: var(--r-full);
+  background: var(--c-ink-4);
 }
 
-@media (max-width: 1100px) {
-  .row2 {
-    grid-template-columns: 1fr;
+.timeline-dot.success {
+  background: var(--c-ok);
+}
+
+.timeline-dot.failed {
+  background: var(--c-bad);
+}
+
+.timeline-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.timeline-name {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--c-ink);
+}
+
+.timeline-msg {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.timeline-meta {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 1280px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 640px) {
-  .tl-item {
-    grid-template-columns: 80px 20px 1fr;
+@media (max-width: 900px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .tl-time {
-    font-size: 11px;
+  .metric-value {
+    font-size: var(--fs-2xl);
   }
 }
 </style>

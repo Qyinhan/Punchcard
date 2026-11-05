@@ -2,12 +2,40 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- color-scheme 由下方脚本按主题设置，这里给默认值避免首帧原生控件用错配色 -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8fafc" />
+    <meta name="description" content="PunchCard — 多平台自动签到管理后台" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PunchCard</title>
+    <script>
+      /*
+       * 在样式表与 Vue 应用加载之前确定主题，避免首屏闪白。
+       * 这段脚本必须内联、且放在 <head> 里同步执行：任何异步方案
+       * （等 main.ts 执行）都会先画出浅色再切深色。
+       * 规则与 src/composables/useTheme.ts 保持一致：
+       * 07:00–18:59 浅色，19:00–06:59 深色。
+       */
+      (function () {
+        try {
+          var raw = localStorage.getItem('punchcard.theme')
+          var mode = raw === 'light' || raw === 'dark' || raw === 'auto' ? raw : 'auto'
+          var hour = new Date().getHours()
+          var theme = mode === 'auto' ? (hour >= 7 && hour < 19 ? 'light' : 'dark') : mode
+          var root = document.documentElement
+          if (theme === 'dark') root.classList.add('dark')
+          root.style.colorScheme = theme
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b1220' : '#f8fafc')
+        } catch (e) {
+          /* localStorage 不可用时退回浅色，不影响页面渲染 */
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

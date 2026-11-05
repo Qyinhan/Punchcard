@@ -8,22 +8,21 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 @router.get("/{job_id}")
 def job_status(job_id: str) -> dict:
-    """查询后台任务（如同步好友）的执行状态与结果。
+    """查询后台任务（签到 / 同步好友）的执行状态与结果。
+
+    任务只存在内存中：进程重启后旧 job_id 会返回 404，调用方应把它当作
+    「状态未知」并提示用户重新发起，而不是假设成功或失败。
 
     Args:
         job_id: 任务 ID。
 
     Returns:
-        任务状态字典；任务不存在时抛出 404。
+        任务状态字典（错误信息已在服务端脱敏）。
+
+    Raises:
+        HTTPException: 任务不存在或已过期时返回 404。
     """
     job = get_job(job_id)
     if job is None:
-        raise HTTPException(404, "任务不存在")
-    return {
-        "job_id": job.job_id,
-        "kind": job.kind,
-        "account_id": job.account_id,
-        "status": job.status,
-        "result": job.result,
-        "error": job.error,
-    }
+        raise HTTPException(404, "任务不存在或已过期，请重新发起操作")
+    return job.to_dict()

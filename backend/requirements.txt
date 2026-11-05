@@ -2,9 +2,10 @@
 fastapi>=0.110
 uvicorn[standard]>=0.27
 sqlalchemy>=2.0
-apscheduler>=3.10
+# APScheduler 4.x 是不兼容的大改版（调度器 API 重写），这里锁在 3.x
+apscheduler>=3.10,<4
 cryptography>=41.0
 httpx>=0.25
 tzdata>=2024.1
 playwright>=1.40
-python-multipart>=0.0.9
+# 已移除 Web 上传安装插件的能力，不再需要 multipart 解析

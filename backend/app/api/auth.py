@@ -1,10 +1,12 @@
 """登录鉴权 REST 接口：首次初始化、登录、登出、当前用户。"""
 import logging
 import os
+import threading
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import (
@@ -50,6 +52,11 @@ def _users_count(db: Session) -> int:
     return db.execute(select(func.count()).select_from(User)).scalar_one()
 
 
+# 首次初始化必须「只成功一次」：两个并发请求同时通过「暂无用户」检查会各自
+# 建出管理员。进程内串行化 + 唯一约束兜底，保证不会出现两个管理员。
+_setup_lock = threading.Lock()
+
+
 @router.get("/setup-state")
 def setup_state(db: Session = Depends(get_db)):
     """是否尚未创建管理员（仅首次部署需要初始化）。"""
@@ -59,16 +66,24 @@ def setup_state(db: Session = Depends(get_db)):
 @router.post("/setup")
 def setup(data: SetupIn, request: Request, db: Session = Depends(get_db)):
     """首次部署创建管理员并直接登录；已初始化则拒绝。"""
-    if _users_count(db) > 0:
-        raise HTTPException(403, "系统已初始化，无法重复创建管理员")
     username = data.username.strip()
     if not username:
         raise HTTPException(400, "用户名不能为空")
-    if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
-        raise HTTPException(400, "用户名已存在")
-    user = User(username=username, password_hash=hash_password(data.password))
-    db.add(user)
-    db.commit()
+    with _setup_lock:
+        if _users_count(db) > 0:
+            raise HTTPException(403, "系统已初始化，无法重复创建管理员")
+        if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
+            raise HTTPException(400, "用户名已存在")
+        user = User(username=username, password_hash=hash_password(data.password))
+        db.add(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            # 唯一约束兜底：并发下另一个请求已经创建了同名管理员
+            db.rollback()
+            raise HTTPException(403, "系统已初始化，无法重复创建管理员")
+        db.refresh(user)
+    token = create_session(db, user.id)
     token = create_session(db, user.id)
     logger.info("已创建管理员账户: %s", username)
     response = Response()

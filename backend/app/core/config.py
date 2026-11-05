@@ -11,11 +11,13 @@ from zoneinfo import ZoneInfo
 
 # 项目根目录（backend/）；data 目录集中存放数据库、密钥与用户插件
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+# PUNCHCARD_DATA_DIR 只用于把数据（数据库/密钥/插件）指向别处，典型场景是测试隔离：
+# 测试进程必须在 import 本模块之前把它设成临时目录，否则会读到真实密钥与数据库。
+DATA_DIR = Path(os.getenv("PUNCHCARD_DATA_DIR") or (BASE_DIR / "data")).resolve()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 # 用户安装的插件目录（把插件文件夹放进来，重启或点"重新加载"即生效）
 PLUGINS_DIR = DATA_DIR / "plugins"
-PLUGINS_DIR.mkdir(exist_ok=True)
+PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
 
 # 调度与统计统一使用的时区（Windows 需 tzdata 包提供 IANA 时区数据）
 TIMEZONE = ZoneInfo(os.getenv("PUNCHCARD_TZ", "Asia/Shanghai"))
@@ -33,6 +35,28 @@ def now() -> datetime:
     return datetime.now(TIMEZONE).replace(tzinfo=None)
 
 
+def env_int(name: str, default: int) -> int:
+    """读取整数环境变量；缺失或非法时回退默认值。
+
+    配置写错不应该让整个服务起不来：调度参数都有安全默认值，
+    非法值按默认值处理即可（实际生效值会在调度状态接口里体现）。
+
+    Args:
+        name: 环境变量名。
+        default: 缺失或非法时使用的默认值。
+
+    Returns:
+        解析出的整数。
+    """
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
 class Settings:
     """配置管理类，集中存储系统运行所需的各类参数。
 
@@ -42,13 +66,20 @@ class Settings:
     app_name: str = "PunchCard"
     # 默认仅监听本机回环；需局域网访问时通过 PUNCHCARD_HOST=0.0.0.0 显式开启
     host: str = os.getenv("PUNCHCARD_HOST", "127.0.0.1")
-    port: int = int(os.getenv("PUNCHCARD_PORT", "8000"))
+    port: int = env_int("PUNCHCARD_PORT", 8000)
     database_url: str = os.getenv(
         "PUNCHCARD_DATABASE_URL", f"sqlite:///{DATA_DIR / 'punchcard.db'}"
     )
     # 凭证加密用密钥；未设置时会在 data 目录生成并持久化一个随机密钥
     secret_key: str = os.getenv("PUNCHCARD_SECRET_KEY", "")
     data_dir: Path = DATA_DIR
+    # 错过计划时间后的补执行窗口（分钟）。超过窗口只在当日记录一次跳过原因，
+    # 不会在深夜把清晨的任务补发出去。
+    catch_up_minutes: int = env_int("PUNCHCARD_CATCH_UP_MINUTES", 360)
+    # 单次签到的租约时长（秒）：超过该时长仍未释放的 lock 视为执行者已崩溃
+    run_lease_seconds: int = env_int("PUNCHCARD_RUN_LEASE_SECONDS", 900)
+    # 同时执行的外部任务上限（Playwright/HTTP 都是资源密集型）
+    max_concurrent_runs: int = env_int("PUNCHCARD_MAX_CONCURRENT_RUNS", 2)
 
 
 settings = Settings()

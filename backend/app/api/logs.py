@@ -1,5 +1,5 @@
 """签到日志 API 路由：分页查询与条件清空。"""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -73,18 +73,31 @@ def list_logs(
 
 @router.delete("", status_code=204)
 def clear_logs(
+    delete_all: bool = Query(False, alias="all"),
     account_id: int | None = None,
     platform: str | None = None,
     status: str | None = None,
     db: Session = Depends(get_db),
 ) -> None:
-    """按条件清空日志（所有过滤条件均为空时清空全部）。
+    """按条件删除日志。
+
+    清空全部历史必须显式传 ``all=true``：误触一个默认参数就抹掉所有记录的
+    风险，远大于少点一次按钮带来的便利。后端没有「一键全清」的 UI 入口。
 
     Args:
-        account_id: 指定账户则只清空该账户的日志（可选）。
+        delete_all: 显式确认清空全部日志。
+        account_id: 指定账户则只删除该账户的日志（可选）。
         platform: 按平台过滤（可选）。
-        status: 按状态过滤，如 ``success`` / ``failed``（可选）。
+        status: 按状态过滤，如 ``success`` / ``failed`` / ``skipped``（可选）。
         db: 数据库会话（依赖注入）。
+
+    Raises:
+        HTTPException: 没有任何条件且未显式确认时返回 400。
     """
-    db.execute(delete(CheckinLog).where(*_build_filters(account_id, platform, status)))
+    filters = _build_filters(account_id, platform, status)
+    if not filters and not delete_all:
+        raise HTTPException(
+            400, "未指定删除范围。请提供过滤条件，或显式传 all=true 清空全部日志"
+        )
+    db.execute(delete(CheckinLog).where(*filters))
     db.commit()

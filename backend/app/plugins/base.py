@@ -2,32 +2,110 @@
 
 新增平台时，继承 :class:`BasePlugin` 并实现 :meth:`BasePlugin.checkin`。
 """
+import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
 
+#: 纯文本类控件（空串是合法值）
+TEXT_FIELD_TYPES = frozenset({"text", "password", "textarea"})
+#: 凭证字段允许的控件类型（前端凭证区域只渲染输入类控件）
+CREDENTIAL_FIELD_TYPES = TEXT_FIELD_TYPES | {"number"}
+#: 配置字段允许的控件类型（不含 password：配置以明文存储，秘密只能放凭证）
+CONFIG_FIELD_TYPES = frozenset(
+    {"text", "textarea", "number", "switch", "select", "multiselect"}
+)
+
+
 @dataclass
 class FieldSpec:
-    """插件对外暴露的一个字段（凭证或配置项），前端据此渲染表单。"""
+    """插件对外暴露的一个字段（凭证或配置项），前端据此渲染表单。
+
+    字段类型与默认值必须可序列化：``describe()`` 会把它原样交给前端。
+    ``config_fields`` 里的字段会存入账户的 ``extra_config``（明文），
+    因此**不能用于密码、Cookie、Token 等秘密**；秘密请放进 ``credential_fields``。
+    """
 
     key: str
     label: str
-    type: str = "text"  # text / password / textarea / number
+    type: str = "text"  # text / password / textarea / number / switch / select / multiselect
     required: bool = True
     placeholder: str = ""
     hint: str = ""
     #: 是否敏感字段；False 的凭证值会随账户接口返回（前端回显），如登录手机号
     sensitive: bool = True
+    #: 配置字段默认值（可 JSON 序列化）；None 表示没有默认值
+    default: Any = None
+    #: 选项列表，仅 select / multiselect 使用：``[{"label": ..., "value": ...}]``
+    options: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
 class CheckinResult:
-    """一次签到执行的结果。"""
+    """一次签到执行的结果。
+
+    ``status`` 可选值：``success`` / ``partial`` / ``failed`` / ``unknown``。
+    留空时按 ``success`` 推断为成功或失败。多目标任务部分成功（``partial``）应
+    显式返回 ``partial``；无法确认外部动作是否生效（如发送超时）应返回
+    ``unknown``——核心据此避免同日自动重试造成重复发送。
+    """
 
     success: bool
     message: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    status: str = ""
+
+
+def _coerce_config_value(spec: FieldSpec, value: Any) -> Any:
+    """把请求里的配置值规范化为字段声明要求的类型。
+
+    Args:
+        spec: 配置字段声明。
+        value: 请求提交的值。
+
+    Returns:
+        规范化后的值（开关为 bool、数字为 int/float、选项为原值）。
+
+    Raises:
+        ValueError: 类型不符、选项非法或必填项为空。
+    """
+    kind = spec.type
+    if kind == "switch":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str) and value.strip().lower() in {"true", "1", "yes", "on"}:
+            return True
+        if isinstance(value, str) and value.strip().lower() in {"false", "0", "no", "off"}:
+            return False
+        raise ValueError(f"配置项需为开关值: {spec.label}")
+
+    if kind == "number":
+        if isinstance(value, bool):
+            raise ValueError(f"配置项需为数字: {spec.label}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"配置项需为数字: {spec.label}") from None
+        return int(number) if number.is_integer() else number
+
+    allowed = [opt.get("value") for opt in spec.options]
+    if kind == "select":
+        if value not in allowed:
+            raise ValueError(f"配置项取值不在允许范围内: {spec.label}")
+        return value
+    if kind == "multiselect":
+        if not isinstance(value, list):
+            raise ValueError(f"配置项需为多选列表: {spec.label}")
+        if any(item not in allowed for item in value):
+            raise ValueError(f"配置项包含不在允许范围内的取值: {spec.label}")
+        return list(value)
+
+    if not isinstance(value, str):
+        raise ValueError(f"配置项需为文本: {spec.label}")
+    return value
 
 
 class BasePlugin(ABC):
@@ -56,6 +134,8 @@ class BasePlugin(ABC):
     login_mode: str = ""
     #: 是否支持同步好友列表（供前端勾选目标）
     friends_supported: bool = False
+    #: 界面强调色（HEX）；留空时前端按平台标识生成配色
+    accent_color: str = ""
 
     def validate(self, credentials: dict) -> None:
         """校验凭证完整性；不通过时抛 ValueError。
@@ -70,6 +150,49 @@ class BasePlugin(ABC):
             if f.required and not credentials.get(f.key):
                 raise ValueError(f"缺少必填字段: {f.label}")
 
+    def config_defaults(self) -> dict[str, Any]:
+        """返回配置字段的默认值（只含显式声明了默认值的键）。
+
+        Returns:
+            可直接合并进 ``extra_config`` 的默认值字典。
+        """
+        return {
+            spec.key: copy.deepcopy(spec.default)
+            for spec in self.config_fields
+            if spec.default is not None
+        }
+
+    def validate_config(self, config: dict) -> dict[str, Any]:
+        """校验并规范化配置字段，返回**只含已声明键**的规范化值。
+
+        未声明的键（如 ``friends`` / ``targets`` / ``next_schedule_time``）不参与
+        校验，也不会出现在返回值里，由调用方保留。
+
+        Args:
+            config: 待校验的配置字典。
+
+        Returns:
+            规范化后的配置值。
+
+        Raises:
+            ValueError: 必填项缺失或取值非法。
+        """
+        normalized: dict[str, Any] = {}
+        for spec in self.config_fields:
+            if spec.key not in config:
+                if spec.required:
+                    raise ValueError(f"缺少必填配置: {spec.label}")
+                continue
+            value = config[spec.key]
+            if value is None or (value == "" and spec.type not in TEXT_FIELD_TYPES):
+                # 开关/数字/选项的空值视为「未设置」，避免把 "" 写进配置
+                if spec.required:
+                    raise ValueError(f"配置项不能为空: {spec.label}")
+                continue
+            if spec.required and (value == "" or value == []):
+                raise ValueError(f"配置项不能为空: {spec.label}")
+            normalized[spec.key] = _coerce_config_value(spec, value)
+        return normalized
 
     def create_login_session(self, account_id: int):
         """创建一次交互式登录会话（如抖音验证码登录）。
@@ -141,4 +264,5 @@ class BasePlugin(ABC):
             "login_supported": self.login_supported,
             "login_mode": self.login_mode,
             "friends_supported": self.friends_supported,
+            "accent_color": self.accent_color,
         }

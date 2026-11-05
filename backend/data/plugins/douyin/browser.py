@@ -435,7 +435,9 @@ def send_messages(cookies: list[dict], targets: list[str], message: str):
         if sent:
             msg = f"已发送给 {len(sent)} 个好友"
             if failed:
+                # 部分成功必须显式返回 partial：一个好友成功不代表全部成功
                 msg += f"；失败 {len(failed)} 个"
+                return CheckinResult(success=True, status="partial", message=msg)
             return CheckinResult(success=True, message=msg)
         detail = "；".join(failed) if failed else "未找到任何目标好友"
         return CheckinResult(success=False, message=f"发送失败：{detail}")

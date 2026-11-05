@@ -17,6 +17,13 @@ backend/*.log
 node_modules/
 frontend/dist/
 
+# 测试产物（pytest 的临时数据目录与缓存）
+backend/.pytest-tmp/
+.pytest_cache/
+# 本地 UI 验收产物
+.uiverify/
+.tmppip/
+
 # IDE
 .idea/
 .vscode/

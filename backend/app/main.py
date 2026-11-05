@@ -16,8 +16,10 @@ from app.api import accounts, auth, dashboard, jobs, logs, plugins
 from app.core.auth import SESSION_COOKIE, get_user_from_token
 from app.core.config import settings
 from app.core.database import init_db
+from app.core.jobs import reset_jobs
 from app.core.scheduler import scheduler_service
 from app.plugins.registry import registry
+from app.services.login_sessions import login_sessions
 
 # 兼容非 UTF-8 locale 的 Linux 环境（如 LANG=C），避免中文日志/输出编码报错
 for _stream in (sys.stdout, sys.stderr):
@@ -40,8 +42,13 @@ async def lifespan(app: FastAPI):
     init_db()
     registry.discover()
     scheduler_service.start()
-    yield
-    scheduler_service.shutdown()
+    try:
+        yield
+    finally:
+        # 先停调度（不再产生新任务），再关闭线程池与登录会话
+        scheduler_service.shutdown()
+        reset_jobs()
+        login_sessions.reset()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

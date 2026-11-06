@@ -86,7 +86,7 @@ onMounted(load)
   <div class="page">
     <PageHeader
       title="平台"
-      description="平台能力由本地插件提供。启用后即可在账户页创建该平台的账户。"
+      description="管理已接入的平台及其状态。"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="reloading" @click="reload">重新扫描</el-button>
@@ -107,21 +107,19 @@ onMounted(load)
           </li>
         </ul>
         <p class="alert-note">
-          加载失败的插件在修复前不会执行任务；已加载的其他插件与启停状态不受影响，
-          修复后点「重新扫描」即可。
+          请检查插件文件，修复后重新扫描。其他平台不受影响。
         </p>
       </div>
     </div>
 
     <section v-if="orphans.length" class="card missing" aria-labelledby="orphan-title">
       <div class="card-head">
-        <h2 id="orphan-title" class="card-title">已移除的平台</h2>
+        <h2 id="orphan-title" class="card-title">未加载平台</h2>
         <span class="card-sub">{{ orphans.length }} 个平台仍有账户数据</span>
       </div>
       <div class="orphan-body">
         <p class="orphan-note">
-          这些平台在数据库中还有记录和账户，但当前没有加载到插件代码，已停止调度。
-          账户、凭证与历史记录均已保留；放入兼容插件后点「重新扫描」即可恢复。
+          对应任务已暂停，账户与历史记录均已保留。恢复插件后可重新扫描。
         </p>
         <ul class="orphan-list">
           <li v-for="item in orphans" :key="item.platform" class="orphan-item">
@@ -135,8 +133,8 @@ onMounted(load)
 
     <section class="card" aria-labelledby="plugin-list-title">
       <div class="card-head">
-        <h2 id="plugin-list-title" class="card-title">已加载的平台</h2>
-        <span class="card-sub">共 {{ plugins.length }} 个，已启用 {{ enabledCount }} 个</span>
+        <h2 id="plugin-list-title" class="card-title">已接入平台</h2>
+        <span class="card-sub">{{ plugins.length }} 个 · 启用 {{ enabledCount }} 个</span>
       </div>
 
       <div v-if="loading" class="loading-block" role="status">正在加载平台插件…</div>
@@ -164,24 +162,23 @@ onMounted(load)
             />
           </header>
 
-          <p class="plugin-desc">{{ plugin.description || '该插件未提供说明。' }}</p>
+          <p class="plugin-desc">{{ plugin.description || '暂无描述' }}</p>
 
           <p v-if="plugin.state === 'error'" class="plugin-error">
-            <strong>加载失败</strong>：{{ plugin.error || '插件文件无法加载' }}。
-            已保留上一次的元信息用于展示，但在修复并重新扫描前不会执行任务。
+            <strong>加载失败</strong>：{{ plugin.error || '请检查插件文件' }}。修复后重新扫描。
           </p>
 
           <dl class="plugin-facts">
             <div>
-              <dt>默认执行时间</dt>
+              <dt>默认时间</dt>
               <dd class="mono">{{ plugin.default_schedule_time }}</dd>
             </div>
             <div>
-              <dt>交互式登录</dt>
+              <dt>登录方式</dt>
               <dd>{{ loginLabel(plugin) }}</dd>
             </div>
             <div>
-              <dt>目标好友</dt>
+              <dt>好友同步</dt>
               <dd>{{ plugin.friends_supported ? '支持' : '不支持' }}</dd>
             </div>
           </dl>
@@ -200,27 +197,23 @@ onMounted(load)
 
       <EmptyState
         v-else
-        title="还没有可用的平台"
-        description="把插件目录放入下方路径后点「重新扫描」，或重启后端服务。"
+        title="暂无平台"
+        description="部署插件后重新扫描。"
       >
         <el-button :icon="Refresh" :loading="reloading" @click="reload">重新扫描</el-button>
       </EmptyState>
     </section>
 
-    <section class="card deploy" aria-labelledby="deploy-title">
-      <h2 id="deploy-title" class="card-title">如何添加平台</h2>
-      <ol class="deploy-steps">
-        <li>
-          在服务器的 <code class="mono">{{ pluginsDir || 'backend/data/plugins' }}</code>
-          下新建平台目录（例如 <code class="mono">myplatform/</code>）。
-        </li>
-        <li>放入实现 <code class="mono">BasePlugin</code> 的 <code class="mono">plugin.py</code>（或包形式的 <code class="mono">__init__.py</code>）。</li>
-        <li>点上方「重新扫描」，或重启后端服务使其生效。</li>
-      </ol>
-      <p class="deploy-note">
-        插件是被执行的 Python 代码，权限与后端进程相同。请只部署来源可信、内容经过检查的插件；
-        本系统不提供网页上传安装。
-      </p>
+    <section class="card deploy" aria-label="添加平台">
+      <details class="deploy-details">
+        <summary>添加平台 <span>部署说明</span></summary>
+        <ol class="deploy-steps">
+          <li>在 <code class="mono">{{ pluginsDir || 'backend/data/plugins' }}</code> 下创建平台目录。</li>
+          <li>添加实现 <code class="mono">BasePlugin</code> 的 <code class="mono">plugin.py</code>。</li>
+          <li>重新扫描或重启服务。</li>
+        </ol>
+        <p class="deploy-note">插件具有后端进程权限，仅部署可信代码。网页安装已禁用。</p>
+      </details>
     </section>
   </div>
 </template>
@@ -287,11 +280,16 @@ onMounted(load)
   border: 1px solid var(--c-border);
   border-radius: var(--r-lg);
   background: var(--c-surface);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 
 .plugin:hover {
-  border-color: var(--c-border-strong);
+  border-color: var(--c-brand-border);
+  box-shadow: var(--sh-sm);
+  transform: translateY(-1px);
 }
 
 .plugin.off {
@@ -452,6 +450,38 @@ onMounted(load)
 .deploy {
   padding: var(--sp-4) var(--sp-5);
 }
+
+.deploy-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--c-ink);
+  font-weight: 600;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.deploy-details summary span {
+  margin-left: auto;
+  color: var(--c-ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+.deploy-details summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid var(--c-ink-3);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.deploy-details[open] summary::after { transform: rotate(225deg); }
+
+.deploy-details summary:hover { color: var(--c-brand); }
 
 .deploy-steps {
   display: flex;

@@ -508,10 +508,14 @@ const checkin = async (account: Account): Promise<void> => {
     const result = job.result
     if (result?.status === 'success') {
       ElMessage.success(`「${account.name}」签到成功`)
+    } else if (result?.status === 'partial') {
+      ElMessage.warning(`「${account.name}」部分完成：${result.message}，请查看执行记录`)
+    } else if (result?.status === 'unknown') {
+      ElMessage.warning(`「${account.name}」结果尚不确定，请先确认平台状态，避免重复执行`)
     } else if (result?.status === 'skipped') {
       ElMessage.warning(`「${account.name}」本次触发已跳过：${result.message}`)
     } else {
-      ElMessage.warning(`「${account.name}」签到失败：${result?.message || '请查看执行记录'}`)
+      ElMessage.error(`「${account.name}」签到失败：${result?.message || '请查看执行记录'}`)
     }
     await load()
   } catch (error) {
@@ -524,7 +528,7 @@ const checkin = async (account: Account): Promise<void> => {
 const remove = async (account: Account): Promise<void> => {
   try {
     await ElMessageBox.confirm(
-      `删除「${account.name}」后其保存的凭证与签到记录关联将一并移除，且不可恢复。`,
+      `删除「${account.name}」将永久移除该账户及保存的凭证，历史执行记录仍会保留用于审计。此操作不可恢复。`,
       '删除账户',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
@@ -560,7 +564,7 @@ onMounted(load)
   <div class="page">
     <PageHeader
       title="账户"
-      description="配置平台账户的登录凭证、每日执行时间与目标好友，并在这里手动触发签到。"
+      description="管理账号、凭证与执行计划。"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -575,8 +579,8 @@ onMounted(load)
 
     <section class="card" aria-labelledby="account-list-title">
       <div class="card-head">
-        <h2 id="account-list-title" class="card-title">账户列表</h2>
-        <span class="card-sub">共 {{ accounts.length }} 个账户，已启用 {{ accounts.filter((a) => a.enabled).length }} 个</span>
+        <h2 id="account-list-title" class="card-title">全部账户</h2>
+        <span class="card-sub">{{ accounts.length }} 个 · 启用 {{ accounts.filter((a) => a.enabled).length }} 个</span>
       </div>
 
       <div v-if="loading" class="loading-block" role="status">正在加载账户…</div>
@@ -619,7 +623,7 @@ onMounted(load)
 
           <dl class="row-facts">
             <div class="fact">
-              <dt>每日签到</dt>
+              <dt>签到时间</dt>
               <dd class="mono">
                 {{ account.schedule_time }}
                 <span
@@ -632,7 +636,7 @@ onMounted(load)
               </dd>
             </div>
             <div class="fact">
-              <dt>上次签到</dt>
+              <dt>最近执行</dt>
               <dd class="mono" :class="{ muted: !account.last_checkin_at }">
                 {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未' }}
               </dd>
@@ -681,8 +685,8 @@ onMounted(load)
 
       <EmptyState
         v-else
-        title="还没有账户"
-        description="添加第一个账户后，即可配置签到时间、触发签到并查看执行日志。"
+        title="暂无账户"
+        description="添加账户，开始管理每日任务。"
       >
         <el-button type="primary" :icon="Plus" @click="openCreate">新增账户</el-button>
         <el-button v-if="!plugins.length" tag="router-link" to="/plugins">查看平台插件</el-button>
@@ -708,14 +712,12 @@ onMounted(load)
           <p>
             该平台插件当前{{
               editingAccount?.plugin_state === 'missing' ? '缺失' : '加载失败'
-            }}：账户、凭证与历史记录都已保留，但凭证、计划时间与平台配置暂时无法修改。
-            安装或修复插件后，在「平台」页重新扫描即可恢复。
+            }}，暂不能修改凭证与计划。数据已保留，修复后请重新扫描。
           </p>
         </div>
         <div v-else-if="editingAccount?.plugin_state === 'disabled'" class="form-warn" role="alert">
           <p>
-            该平台插件已停用：账户仍可编辑，但不会自动执行，也无法手动签到。
-            如需恢复执行，请在「平台」页重新启用。
+            平台已停用，任务不会执行。可在「平台」页启用。
           </p>
         </div>
 
@@ -766,8 +768,7 @@ onMounted(load)
             role="alert"
           >
             <p>
-              该账户已保存的凭证无法用当前密钥解密（密钥可能已更换）。为避免覆盖原始数据，
-              合并更新已被禁用；如需重新配置，请勾选下方选项并完整填写凭证。
+              当前密钥无法解密已有凭证。为保护原数据，更新已被禁用。若需替换，请勾选下方选项并填写全部凭证。
             </p>
             <el-checkbox v-model="replaceCredentials" :disabled="platformLocked">
               整体覆盖已保存的凭证
@@ -820,7 +821,7 @@ onMounted(load)
             <div class="form-section">
               <span class="form-section-title">平台配置</span>
               <p class="form-section-note">
-                由插件声明并随账户保存。这里只放非敏感配置；密码、Cookie、令牌请填在上方凭证中。
+                由平台提供。Cookie、令牌等敏感信息请填写在「凭证」。
               </p>
             </div>
 
@@ -845,10 +846,10 @@ onMounted(load)
             <p class="form-section-note">
               {{
                 platformLocked
-                  ? '平台插件当前不可用，登录功能已暂时关闭；修复插件后可继续使用。'
+                  ? '平台不可用，请修复后重试。'
                   : currentPlugin.login_supported
-                    ? '登录成功后 Cookie 会自动保存到该账户凭证。新增账户会先自动保存再发起登录。'
-                    : '该平台不支持交互式登录，请手动填写上面的凭证。'
+                    ? '登录后自动保存凭证；新账户将先创建。'
+                    : '请手动填写平台凭证。'
               }}
             </p>
           </div>
@@ -884,7 +885,7 @@ onMounted(load)
             <div class="form-section">
               <span class="form-section-title">目标好友</span>
               <p class="form-section-note">
-                先同步好友列表，再勾选每天要互动的好友。未勾选任何好友时，签到不会向任何人发送消息。
+                同步并选择目标好友。未选择时不会发送消息。
               </p>
             </div>
 
@@ -936,7 +937,7 @@ onMounted(load)
           <p class="field-hint">
             {{
               editingId
-                ? '该平台插件当前不可用，凭证与平台配置暂时无法编辑；安装或修复插件后可恢复。'
+                ? '平台不可用，请修复插件后重试。'
                 : '请选择平台后填写凭证。'
             }}
           </p>
@@ -985,8 +986,9 @@ onMounted(load)
   grid-template-columns: minmax(180px, 1.4fr) minmax(0, 2.2fr) auto auto;
   align-items: center;
   gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
   border-top: 1px solid var(--c-border);
+  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .row:first-child {
@@ -994,8 +996,10 @@ onMounted(load)
 }
 
 .row.off .row-identity {
-  opacity: 0.6;
+  opacity: 0.62;
 }
+
+.row:hover { background: var(--c-surface-2); }
 
 .row-main {
   display: flex;
@@ -1012,7 +1016,7 @@ onMounted(load)
 
 .row-name {
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: 650;
   color: var(--c-ink);
   overflow: hidden;
   text-overflow: ellipsis;

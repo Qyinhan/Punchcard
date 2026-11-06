@@ -57,7 +57,14 @@ def verify_password(password: str, stored: str) -> bool:
         expected = bytes.fromhex(hash_hex)
     except (ValueError, TypeError):
         return False
-    dk = hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    try:
+        dk = hashlib.scrypt(
+            password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R,
+            p=_SCRYPT_P, dklen=32,
+        )
+    except (ValueError, TypeError):
+        # 数据库记录损坏时不能让公开登录接口抛 500。
+        return False
     return hmac.compare_digest(dk, expected)
 
 
@@ -205,8 +212,17 @@ def client_ip(request: Request) -> str:
     Returns:
         客户端 IP 字符串；无法获取时返回 ``"unknown"``。
     """
-    if os.getenv("PUNCHCARD_TRUSTED_PROXY") == "1":
+    peer = request.client.host if request.client else "unknown"
+    # 只在 TCP 对端确实是可信反向代理时才接受转发头；单靠环境开关无法防止
+    # 直接访问应用的客户端伪造 X-Forwarded-For 并绕过基于 IP 的登录限流。
+    allowed_peers = {"127.0.0.1", "::1"}
+    allowed_peers.update(
+        part.strip()
+        for part in os.getenv("PUNCHCARD_TRUSTED_PROXY_IPS", "").split(",")
+        if part.strip()
+    )
+    if os.getenv("PUNCHCARD_TRUSTED_PROXY") == "1" and peer in allowed_peers:
         fwd = request.headers.get("x-forwarded-for")
         if fwd:
             return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return peer

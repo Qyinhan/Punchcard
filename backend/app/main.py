@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -54,6 +55,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_request: Request, exc: RequestValidationError):
+    """移除 Pydantic 错误的 ``input`` 字段，避免把提交的凭证明文回显给客户端。"""
+    details = [
+        {
+            "loc": list(error.get("loc", ())),
+            "msg": str(error.get("msg", "参数无效"))[:200],
+            "type": str(error.get("type", "value_error")),
+        }
+        for error in exc.errors()[:20]
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
+
+
 @app.middleware("http")
 async def auth_guard(request: Request, call_next):
     """所有 /api/* 接口（除 /api/auth/* 与 /api/health）均需登录会话。"""
@@ -70,6 +85,18 @@ async def auth_guard(request: Request, call_next):
             return JSONResponse({"detail": "未登录或登录已过期"}, status_code=401)
         request.state.user = user
     return await call_next(request)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """为敏感 API 禁用缓存，并设置基础浏览器安全响应头。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # 生产模式下前端由后端同源托管，无需 CORS；仅放行 vite 开发服务器来源，

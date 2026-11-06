@@ -143,7 +143,7 @@ watch(
 
 <template>
   <div class="page">
-    <PageHeader title="执行记录" description="全部执行记录，可按平台与结果筛选；错误信息已在服务端脱敏。">
+    <PageHeader title="执行记录" description="查看任务结果与运行详情。">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
       </template>
@@ -151,7 +151,7 @@ watch(
 
     <section class="card" aria-labelledby="log-table-title">
       <div class="card-head">
-        <h2 id="log-table-title" class="card-title">执行记录</h2>
+        <h2 id="log-table-title" class="card-title">全部记录</h2>
         <span class="card-sub">共 {{ total }} 条</span>
       </div>
 
@@ -255,11 +255,11 @@ watch(
 
       <EmptyState
         v-else
-        :title="hasFilter ? '当前筛选条件下没有记录' : '还没有执行记录'"
+        :title="hasFilter ? '没有匹配结果' : '暂无执行记录'"
         :description="
           hasFilter
-            ? '换一个平台或结果再试试，或者重置筛选条件。'
-            : '手动触发一次签到，或等待定时任务执行后，这里会记录每次结果。'
+            ? '试试其他筛选条件。'
+            : '任务执行后会自动生成记录。'
         "
       >
         <el-button v-if="hasFilter" @click="resetFilters">重置筛选</el-button>
@@ -289,8 +289,9 @@ watch(
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-5);
   border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-2);
 }
 
 .filter {
@@ -302,6 +303,7 @@ watch(
 
 .filter-label {
   font-size: var(--fs-xs);
+  font-weight: 600;
   color: var(--c-ink-3);
 }
 

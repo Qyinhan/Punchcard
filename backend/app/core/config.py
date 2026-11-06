@@ -14,10 +14,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 # PUNCHCARD_DATA_DIR 只用于把数据（数据库/密钥/插件）指向别处，典型场景是测试隔离：
 # 测试进程必须在 import 本模块之前把它设成临时目录，否则会读到真实密钥与数据库。
 DATA_DIR = Path(os.getenv("PUNCHCARD_DATA_DIR") or (BASE_DIR / "data")).resolve()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 # 用户安装的插件目录（把插件文件夹放进来，重启或点"重新加载"即生效）
 PLUGINS_DIR = DATA_DIR / "plugins"
-PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
+PLUGINS_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 # 调度与统计统一使用的时区（Windows 需 tzdata 包提供 IANA 时区数据）
 TIMEZONE = ZoneInfo(os.getenv("PUNCHCARD_TZ", "Asia/Shanghai"))

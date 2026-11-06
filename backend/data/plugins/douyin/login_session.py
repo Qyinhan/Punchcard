@@ -9,8 +9,7 @@
 4. 超时（默认 180s）或用户取消时，自动销毁 Chromium 实例与后台线程。
 
 调试文件说明：
-- 截图 (login_debug_*.png)：失败时自动保存在 data/debug/ 下，最多保留 10 个，超限自动清理最旧的。
-- HTML dump (login_debug_*.html)：仅在设置 PUNCHCARD_DEBUG_LOGIN=1 时保存。
+- 截图与 HTML dump 均仅在 PUNCHCARD_DEBUG_LOGIN=1 时生成；文件可能包含登录隐私数据。
 - 截图路径只写入服务端日志，不暴露给前端（避免泄露服务器文件系统结构）。
 """
 
@@ -436,6 +435,9 @@ class LoginSession:
         Returns:
             截图是否保存成功。
         """
+        # 截图可能包含二维码、手机号或一次性验证码；必须显式开启诊断才写盘。
+        if os.getenv("PUNCHCARD_DEBUG_LOGIN") != "1":
+            return False
         try:
             from app.core.config import DATA_DIR
 

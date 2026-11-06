@@ -18,6 +18,8 @@ import unicodedata
 
 from playwright.sync_api import sync_playwright
 
+from app.core.errors import redact
+
 logger = logging.getLogger(__name__)
 
 # 同一时间只允许一个浏览器自动化任务（同步好友/签到）
@@ -141,19 +143,25 @@ def _open_chat(cookies: list[dict]):
         (playwright, browser, page) 三元组。
     """
     playwright = sync_playwright().start()
-    browser = playwright.chromium.launch(**_launch_kwargs())
-    context = _new_context(browser)
-    context.set_default_timeout(DEFAULT_TIMEOUT_MS)
-    page = context.new_page()
-    page.goto(HOME_URL, wait_until="domcontentloaded")
-    context.add_cookies(sanitize_cookies(validate_cookie_list(cookies)))
-    page.goto(CHAT_URL, wait_until="domcontentloaded")
-    # 等待会话列表容器出现，比固定等待更可靠；超时降级到固定等待
+    browser = None
     try:
-        page.wait_for_selector(CONV_SCROLL, timeout=20_000)
-    except Exception:  # noqa: BLE001
-        page.wait_for_timeout(6000)
-    return playwright, browser, page
+        browser = playwright.chromium.launch(**_launch_kwargs())
+        context = _new_context(browser)
+        context.set_default_timeout(DEFAULT_TIMEOUT_MS)
+        page = context.new_page()
+        page.goto(HOME_URL, wait_until="domcontentloaded")
+        context.add_cookies(sanitize_cookies(validate_cookie_list(cookies)))
+        page.goto(CHAT_URL, wait_until="domcontentloaded")
+        # 等待会话列表容器出现，比固定等待更可靠；超时降级到固定等待。
+        try:
+            page.wait_for_selector(CONV_SCROLL, timeout=20_000)
+        except Exception:  # noqa: BLE001
+            page.wait_for_timeout(6000)
+        return playwright, browser, page
+    except Exception:
+        # 调用方只有在返回三元组后才接管资源；初始化中途失败必须在这里清理。
+        _close_browser(browser, playwright)
+        raise
 
 
 def _check_logged_in(page) -> None:
@@ -430,8 +438,8 @@ def send_messages(cookies: list[dict], targets: list[str], message: str):
                 sent.append(target)
                 logger.info("已向 %s 发送消息", target)
             except Exception as exc:  # noqa: BLE001
-                failed.append(f"{target}: {exc}")
-                logger.warning("向 %s 发送失败: %s", target, exc)
+                failed.append(f"{target}: {redact(exc, limit=120)}")
+                logger.warning("向 %s 发送失败 type=%s", target, type(exc).__name__)
         if sent:
             msg = f"已发送给 {len(sent)} 个好友"
             if failed:

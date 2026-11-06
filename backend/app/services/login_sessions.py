@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from app.core.database import session_scope
+from app.core.errors import redact
 from app.core.security import encrypt_json
 from app.models import Account
 from app.services.credentials import CredentialsUnreadable, require_credentials
@@ -91,13 +92,17 @@ class LoginSessionEntry:
             return {"stage": "failed", "error": "登录会话状态异常，请重新发起登录"}
         return state if isinstance(state, dict) else {}
 
-    def public_state(self) -> dict:
+    def public_state(self, raw: dict | None = None) -> dict:
         """可返回给前端的状态：只含白名单字段，绝不含 Cookie。"""
-        raw = self.raw_status()
+        if raw is None:
+            raw = self.raw_status()
         out: dict[str, Any] = {"account_id": self.account_id}
         for key in _PUBLIC_FIELDS:
             if key in raw:
-                out[key] = raw[key]
+                out[key] = (
+                    redact(raw[key], limit=300)
+                    if key in ("message", "error") else raw[key]
+                )
         geetest = raw.get("geetest")
         if isinstance(geetest, dict):
             safe = {k: geetest[k] for k in _GEETEST_FIELDS if geetest.get(k)}
@@ -183,7 +188,8 @@ class LoginSessionRegistry:
         return entry
 
     def get(self, account_id: int) -> LoginSessionEntry | None:
-        """取账户当前会话（不做清理）。"""
+        """取账户当前会话；先清理过期条目，防止轮询无限延长会话寿命。"""
+        self.cleanup_expired()
         with self._lock:
             return self._entries.get(account_id)
 
@@ -200,11 +206,11 @@ class LoginSessionRegistry:
     def discard(self, account_id: int) -> None:
         """仅从注册表移除，不调用 close（会话已自然结束时使用）。
 
-        Cookie 保存标记一并清除，使下次登录能重新触发保存。
+        已保存标记暂时保留，防止两个并发轮询均拿到同一会话时重复落库。
+        下次 start() 会先清除此标记。
         """
         with self._lock:
             self._entries.pop(account_id, None)
-            self._saved.discard(account_id)
 
     def reset(self) -> None:
         """清空全部会话（进程关闭/测试使用）。"""
@@ -252,24 +258,30 @@ class LoginSessionRegistry:
         entry = self.get(account_id)
         if entry is None:
             raise SessionNotFound("无登录会话")
-        state = entry.public_state()
+        # 同一次轮询只读取一次插件状态，避免两次调用之间发生阶段变化。
+        raw = entry.raw_status()
+        state = entry.public_state(raw)
         stage = state.get("stage")
 
         if stage == "failed":
             # 失败是终态：不保存任何东西，直接释放会话
             self.discard(account_id)
+            _close_quietly(entry)
             return state
         if stage != "success":
             return state
 
-        raw = entry.raw_status()
         cookies = raw.get("cookies") or []
         saved, error = self._ensure_saved(entry, cookies)
         state["saved"] = saved
         if saved:
             self.discard(account_id)
+            _close_quietly(entry)
         else:
-            state["error"] = error
+            state["error"] = redact(error)
+            # 保存尝试耗尽后会话已被移除：不再返回 success 阶段误导前端。
+            if self.get(account_id) is None:
+                state["stage"] = "failed"
         return state
 
     def _ensure_saved(self, entry: LoginSessionEntry, cookies: list) -> tuple[bool, str | None]:
@@ -278,6 +290,8 @@ class LoginSessionRegistry:
         with self._lock:
             if account_id in self._saved:
                 return True, None
+            if self._entries.get(account_id) is not entry:
+                return False, "登录会话已取消或被新会话替代"
             if account_id in self._saving:
                 # 另一个轮询正在写库：不重复写，让前端稍后再轮询
                 return False, "正在保存登录凭证，请稍候…"
@@ -298,6 +312,10 @@ class LoginSessionRegistry:
                     # 失败关闭：旧密文保持原样，提示用户处理密钥问题
                     logger.error("账户 %s 的既有凭证无法解密，拒绝覆盖", account_id)
                     error = "已保存的凭证无法解密，登录结果未写入。请检查密钥或重新配置账户"
+                except Exception as exc:  # noqa: BLE001
+                    # 原始 DB 异常可能包含敏感数据，只记录异常类型并允许下一次轮询重试。
+                    logger.error("账户 %s 保存 Cookie 失败 type=%s", account_id, type(exc).__name__)
+                    error = "保存登录凭证失败，请稍后重试"
                 if not ok and error is None:
                     error = "未能找到账户，登录凭证保存失败"
         finally:
@@ -313,6 +331,7 @@ class LoginSessionRegistry:
             # 重试用尽：释放会话并明确失败，避免前端无限轮询
             logger.warning("账户 %s 保存登录凭证连续失败 %s 次", account_id, attempts)
             self.discard(account_id)
+            _close_quietly(entry)
             return False, error or "登录凭证保存失败，请重新登录"
         return False, error
 

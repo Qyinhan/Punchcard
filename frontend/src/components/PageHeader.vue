@@ -39,16 +39,16 @@ defineProps<Props>()
 }
 
 .page-header-title {
-  font-size: var(--fs-2xl);
-  font-weight: 600;
+  font-size: 26px;
+  font-weight: 700;
   letter-spacing: -0.02em;
   /* 避免标题末行只剩一两个字 */
   text-wrap: balance;
 }
 
 .page-header-desc {
-  margin-top: var(--sp-1);
-  max-width: 68ch;
+  margin-top: 6px;
+  max-width: 60ch;
   font-size: var(--fs-sm);
   color: var(--c-ink-3);
 }

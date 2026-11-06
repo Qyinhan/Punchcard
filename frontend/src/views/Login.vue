@@ -94,25 +94,27 @@ onMounted(async () => {
         <span class="aside-mark" aria-hidden="true">P</span>
         <span class="aside-name">PunchCard</span>
       </div>
-      <p class="aside-title">多平台自动签到，一个后台管完</p>
+      <p class="aside-title">每天的任务，
+        交给自动化。</p>
       <p class="aside-desc">
-        为抖音、哔哩哔哩等平台集中配置账户凭证与每日签到时间，定时自动执行，失败可查日志。
+        统一管理账号、执行计划与运行记录。
       </p>
       <ul class="aside-list">
-        <li><span class="aside-dot" aria-hidden="true"></span>凭证加密存储，敏感字段不回显</li>
-        <li><span class="aside-dot" aria-hidden="true"></span>签到时间支持随机浮动，降低风控风险</li>
-        <li><span class="aside-dot" aria-hidden="true"></span>扫码 / 短信登录，Cookie 自动续期</li>
+        <li><span class="aside-dot" aria-hidden="true"></span>多平台集中管理</li>
+        <li><span class="aside-dot" aria-hidden="true"></span>定时与手动执行</li>
+        <li><span class="aside-dot" aria-hidden="true"></span>敏感凭证加密存储</li>
       </ul>
     </div>
 
     <main class="auth-main">
       <div class="auth-card">
-        <h1 class="auth-title">{{ isSetup ? '初始化系统' : '登录后台' }}</h1>
+        <p class="auth-eyebrow">PUNCHCARD / CONSOLE</p>
+        <h1 class="auth-title">{{ isSetup ? '创建管理员' : '欢迎回来' }}</h1>
         <p class="auth-desc">
           {{
             isSetup
-              ? '首次部署：创建一个管理员账户，之后用它登录。'
-              : '使用管理员账户登录，会话保存在 HttpOnly Cookie 中。'
+              ? '设置管理员账户，完成首次配置。'
+              : '登录以管理你的自动任务。'
           }}
         </p>
 
@@ -141,7 +143,7 @@ onMounted(async () => {
               autocomplete="username"
               autocapitalize="off"
               spellcheck="false"
-              placeholder="例如：admin"
+              placeholder="输入用户名"
               :disabled="loading"
             />
           </el-form-item>
@@ -153,7 +155,7 @@ onMounted(async () => {
               name="password"
               show-password
               :autocomplete="isSetup ? 'new-password' : 'current-password'"
-              :placeholder="isSetup ? '至少 8 位' : '输入登录密码'"
+              :placeholder="isSetup ? '至少 8 位' : '输入密码'"
               :disabled="loading"
               @keyup.enter="submit"
             />
@@ -190,7 +192,21 @@ onMounted(async () => {
   background: var(--c-bg);
 }
 
-/* ---------- 左侧说明区：纯色 + 细网格，不使用装饰性渐变 ---------- */
+/* ---------- 登录品牌区 ---------- */
+
+/* 装饰元素不遮挡登录内容。 */
+.auth-aside::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  width: 420px;
+  height: 420px;
+  top: -160px;
+  right: -190px;
+  border: 1px solid rgb(165 180 252 / 14%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 95px rgb(165 180 252 / 3%), 0 0 0 190px rgb(165 180 252 / 2%);
+}
 
 .auth-aside {
   display: flex;
@@ -198,12 +214,11 @@ onMounted(async () => {
   justify-content: center;
   gap: var(--sp-4);
   padding: var(--sp-12) var(--sp-10);
-  /*
-   * 复用侧栏令牌：登录页左栏与主框架侧栏是同一块「深靛蓝区域」，
-   * 共用令牌后两套主题下的观感自动保持一致。
-   */
-  background: var(--c-side);
-  color: var(--c-side-ink);
+  background: #151c31;
+  color: #f4f6ff;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
 }
 
 .aside-brand {
@@ -219,15 +234,15 @@ onMounted(async () => {
   width: 34px;
   height: 34px;
   border-radius: var(--r-md);
-  background: var(--c-side-accent);
-  color: var(--c-side);
+  background: #a5b4fc;
+  color: #151c31;
   font-weight: 700;
 }
 
 .aside-name {
   font-size: var(--fs-lg);
   font-weight: 600;
-  color: var(--c-side-ink);
+  color: #f4f6ff;
   letter-spacing: -0.01em;
 }
 
@@ -237,7 +252,7 @@ onMounted(async () => {
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.02em;
-  color: var(--c-side-ink);
+  color: #f4f6ff;
   text-wrap: balance;
 }
 
@@ -245,7 +260,7 @@ onMounted(async () => {
   max-width: 42ch;
   font-size: var(--fs-base);
   line-height: 1.7;
-  color: var(--c-side-ink-2);
+  color: #aebbd5;
 }
 
 .aside-list {
@@ -260,7 +275,7 @@ onMounted(async () => {
   display: flex;
   align-items: flex-start;
   gap: var(--sp-3);
-  color: var(--c-side-ink);
+  color: #dce4f6;
 }
 
 .aside-dot {
@@ -269,7 +284,7 @@ onMounted(async () => {
   height: 6px;
   margin-top: 7px;
   border-radius: var(--r-full);
-  background: var(--c-side-accent);
+  background: #a5b4fc;
 }
 
 /* ---------- 右侧表单区 ---------- */
@@ -283,16 +298,30 @@ onMounted(async () => {
 
 .auth-card {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
+  padding: 36px;
+  border: 1px solid var(--c-border);
+  border-radius: 18px;
+  background: var(--c-surface);
+  box-shadow: 0 16px 48px -32px rgb(15 23 42 / 28%);
+}
+
+.auth-eyebrow {
+  margin-bottom: 14px;
+  color: var(--c-brand);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
 }
 
 .auth-title {
-  font-size: var(--fs-2xl);
-  letter-spacing: -0.02em;
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -0.035em;
 }
 
 .auth-desc {
-  margin: var(--sp-2) 0 var(--sp-5);
+  margin: 10px 0 26px;
   font-size: var(--fs-sm);
   color: var(--c-ink-3);
   line-height: 1.6;
@@ -330,5 +359,7 @@ onMounted(async () => {
     min-height: 100dvh;
     padding: var(--sp-6) var(--sp-4);
   }
+
+  .auth-card { padding: 28px 24px; }
 }
 </style>

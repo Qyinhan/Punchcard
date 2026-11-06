@@ -11,6 +11,8 @@ import threading
 
 import httpx
 
+from app.core.errors import redact
+
 logger = logging.getLogger(__name__)
 
 _HEADERS = {
@@ -120,8 +122,8 @@ class LoginSession:
             })
             logger.info("账户 %s 极验参数已获取", self.account_id)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("账户 %s 获取极验参数失败: %s", self.account_id, exc)
-            self._set_state({"stage": "failed", "error": f"获取验证码失败: {exc}"})
+            logger.warning("账户 %s 获取极验参数失败 type=%s", self.account_id, type(exc).__name__)
+            self._set_state({"stage": "failed", "error": f"获取验证码失败: {redact(exc)}"})
 
     def _do_send_sms(self, validate: str, seccode: str,
                      challenge: str, token: str) -> None:
@@ -148,8 +150,8 @@ class LoginSession:
             self._set_state({"stage": "code", "sent": True})
             logger.info("账户 %s 短信验证码已发送", self.account_id)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("账户 %s 发送短信失败: %s", self.account_id, exc)
-            self._set_state({"stage": "failed", "error": f"发送短信失败: {exc}"})
+            logger.warning("账户 %s 发送短信失败 type=%s", self.account_id, type(exc).__name__)
+            self._set_state({"stage": "failed", "error": f"发送短信失败: {redact(exc)}"})
 
     def _do_login(self, code: str) -> None:
         """提交短信验证码完成登录，成功后把 Cookie 写入状态。"""
@@ -183,5 +185,5 @@ class LoginSession:
             self._set_state({"stage": "success", "cookies": cookies})
             logger.info("账户 %s B站登录成功", self.account_id)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("账户 %s B站登录失败: %s", self.account_id, exc)
-            self._set_state({"stage": "failed", "error": f"登录失败: {exc}"})
+            logger.warning("账户 %s B站登录失败 type=%s", self.account_id, type(exc).__name__)
+            self._set_state({"stage": "failed", "error": f"登录失败: {redact(exc)}"})

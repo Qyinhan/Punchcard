@@ -16,7 +16,7 @@
 
 /* -----------------------------------------------------------------------------
    浅色主题（默认）
-   靛蓝科技：白卡片浮在极浅冷灰底上，深靛蓝侧栏形成左重右轻的锚点。
+   清晰的中性底色与靛蓝强调色，侧栏保持轻量。
    -------------------------------------------------------------------------- */
 
 :root {
@@ -38,7 +38,7 @@
   /* 禁用态文字：比 --c-ink-4 更深，保证在浅底上仍可辨认（约 4.0:1） */
   --c-ink-disabled: #6b7688;
 
-  --c-bg: #f8fafc; /* 页面背景 */
+  --c-bg: #f6f8fc; /* 页面背景 */
   --c-surface: #ffffff; /* 卡片背景 */
   --c-surface-2: #f8fafc; /* 表头、次级区块 */
   --c-surface-3: #f1f5f9; /* hover、轨道 */
@@ -46,15 +46,14 @@
   --c-border: #e2e8f0;
   --c-border-strong: #cbd5e1;
 
-  /* ---------- 侧栏：深靛蓝，与页面底色形成明确分区 ---------- */
-  --c-side: #0f172a;
-  --c-side-ink: #e2e8f0; /* 侧栏主文字 */
-  --c-side-ink-2: #94a3b8; /* 侧栏次要文字 */
-  --c-side-hover: rgb(255 255 255 / 6%);
-  --c-side-active: rgb(129 140 248 / 16%);
-  --c-side-border: rgb(255 255 255 / 10%);
-  /* 深色侧栏上的品牌色要提亮，否则 #4F46E5 在 #0F172A 上几乎看不见 */
-  --c-side-accent: #a5b4fc;
+  /* ---------- 导航区 ---------- */
+  --c-side: #ffffff;
+  --c-side-ink: #334155;
+  --c-side-ink-2: #64748b;
+  --c-side-hover: #f5f6fa;
+  --c-side-active: #eef2ff;
+  --c-side-border: #e9edf4;
+  --c-side-accent: #4f46e5;
 
   /* ---------- 语义色 ---------- */
   --c-ok: #047857;
@@ -125,10 +124,10 @@
   --dur-slow: 260ms;
 
   /* ---------- 布局 ---------- */
-  --layout-sidebar: 236px;
+  --layout-sidebar: 224px;
   --layout-sidebar-collapsed: 64px;
-  --layout-topbar: 56px;
-  --layout-content-max: 1440px;
+  --layout-topbar: 60px;
+  --layout-content-max: 1360px;
   --layout-gutter: var(--sp-6);
 
   /* ---------- 层级 ---------- */

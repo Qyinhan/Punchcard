@@ -71,7 +71,16 @@ def _to_out(acc: Account) -> AccountOut:
     if decryptable:
         try:
             plugin = registry.get(acc.platform)
-            non_secret = {f.key for f in plugin.credential_fields if not f.sensitive}
+            non_secret = {
+                f.key
+                for f in plugin.credential_fields
+                if not f.sensitive
+                and f.type != "password"
+                and f.key.lower() not in {
+                    "token", "access_token", "refresh_token", "sessdata", "cookies",
+                    "password", "api_key", "secret", "bili_jct",
+                }
+            }
             safe = {k: v for k, v in creds.items() if k in non_secret}
         except ValueError:
             # 插件未加载时无法判断字段敏感性：一律不回显
@@ -80,6 +89,14 @@ def _to_out(acc: Account) -> AccountOut:
     # 非空密文，若按密文判断会让界面把「未配置」显示成「已保存」。
     # 密文无法解密时只能以密文是否存在为准（内容不可知）。
     has_credentials = bool(creds) if decryptable else bool(acc.credentials)
+    try:
+        extra = json.loads(acc.extra_config or "{}")
+        if not isinstance(extra, dict):
+            extra = {}
+    except (TypeError, ValueError):
+        # 旧数据或某插件写入了非法 JSON 时不能拖垮整个账户列表。
+        logger.warning("账户配置解析失败 account_id=%s", acc.id)
+        extra = {}
     return AccountOut(
         id=acc.id,
         platform=acc.platform,
@@ -93,7 +110,7 @@ def _to_out(acc: Account) -> AccountOut:
         credential_keys=list(safe.keys()),
         credentials=safe,
         credentials_decryptable=decryptable,
-        extra_config=json.loads(acc.extra_config) if acc.extra_config else {},
+        extra_config=extra,
         last_checkin_at=acc.last_checkin_at,
         created_at=acc.created_at,
     )
@@ -298,18 +315,36 @@ def start_login(
     phone = str((payload or {}).get("phone", "")).strip()
     if not phone:
         raise HTTPException(400, "请填写登录手机号")
+    acc = _get_account_or_404(db, account_id)
+    plugin = _get_plugin(acc.platform)
+    if plugin.login_mode != "geetest_sms":
+        raise HTTPException(400, "该平台不支持短信验证码登录")
     entry = _start_login_session(account_id, db)
-    entry.session.start()
-    entry.session.send_code(phone)
+    try:
+        entry.session.start()
+        entry.session.send_code(phone)
+    except Exception as exc:  # noqa: BLE001
+        login_sessions.close(account_id)
+        logger.error("启动短信登录失败 account_id=%s type=%s", account_id, type(exc).__name__)
+        raise HTTPException(502, "启动登录失败，请稍后重试") from None
     return {"ok": True, "stage": "initializing"}
 
 
 @router.post("/{account_id}/login/qr")
 def start_qr_login(account_id: int, db: Session = Depends(get_db)) -> dict:
     """启动扫码登录：无头浏览器切到二维码，前端展示二维码并轮询状态。"""
+    acc = _get_account_or_404(db, account_id)
+    plugin = _get_plugin(acc.platform)
+    if plugin.login_mode != "qr":
+        raise HTTPException(400, "该平台不支持扫码登录")
     entry = _start_login_session(account_id, db)
-    entry.session.start()
-    entry.session.show_qr()
+    try:
+        entry.session.start()
+        entry.session.show_qr()
+    except Exception as exc:  # noqa: BLE001
+        login_sessions.close(account_id)
+        logger.error("启动扫码登录失败 account_id=%s type=%s", account_id, type(exc).__name__)
+        raise HTTPException(502, "启动扫码登录失败，请稍后重试") from None
     return {"ok": True, "stage": "initializing"}
 
 

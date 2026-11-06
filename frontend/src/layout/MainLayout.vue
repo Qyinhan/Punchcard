@@ -19,16 +19,14 @@ import ThemeToggle from '../components/ThemeToggle.vue'
 interface NavItem {
   path: string
   label: string
-  /** 侧栏展开时显示的一句话说明。 */
-  hint: string
   icon: typeof DataAnalysis
 }
 
 const navItems: NavItem[] = [
-  { path: '/dashboard', label: '概览', hint: '今日进度与最近结果', icon: DataAnalysis },
-  { path: '/accounts', label: '账户', hint: '凭证、时间与目标好友', icon: User },
-  { path: '/logs', label: '执行记录', hint: '历史执行与失败原因', icon: Document },
-  { path: '/plugins', label: '平台', hint: '本地插件与启停', icon: Grid },
+  { path: '/dashboard', label: '概览', icon: DataAnalysis },
+  { path: '/accounts', label: '账户', icon: User },
+  { path: '/logs', label: '记录', icon: Document },
+  { path: '/plugins', label: '平台', icon: Grid },
 ]
 
 const auth = useAuth()
@@ -152,11 +150,12 @@ onBeforeUnmount(() => {
         </span>
         <span class="brand-text">
           <span class="brand-name">PunchCard</span>
-          <span class="brand-sub">自动签到管理台</span>
+          <span class="brand-sub">任务管理</span>
         </span>
       </div>
 
       <nav class="nav" aria-label="主导航">
+        <span class="nav-heading" aria-hidden="true">工作区</span>
         <router-link
           v-for="item in navItems"
           :key="item.path"
@@ -168,7 +167,6 @@ onBeforeUnmount(() => {
           <el-icon :size="17" class="nav-icon"><component :is="item.icon" /></el-icon>
           <span class="nav-text">
             <span class="nav-label">{{ item.label }}</span>
-            <span class="nav-hint">{{ item.hint }}</span>
           </span>
         </router-link>
       </nav>
@@ -201,8 +199,11 @@ onBeforeUnmount(() => {
           <el-icon :size="19"><MenuIcon /></el-icon>
         </button>
 
-        <!-- 与页面标题重复，故不作为标题元素，避免每页出现两个 h1 -->
-        <p class="topbar-title">{{ currentTitle }}</p>
+        <div class="breadcrumbs" aria-label="当前位置">
+          <span>工作台</span>
+          <span class="breadcrumb-separator" aria-hidden="true">/</span>
+          <strong>{{ currentTitle }}</strong>
+        </div>
 
         <div class="topbar-right">
           <ThemeToggle />
@@ -214,10 +215,7 @@ onBeforeUnmount(() => {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item disabled>
-                  <span class="menu-note">当前会话使用 Cookie 登录</span>
-                </el-dropdown-item>
-                <el-dropdown-item divided :icon="SwitchButton" @click="handleLogout">
+                <el-dropdown-item :icon="SwitchButton" @click="handleLogout">
                   退出登录
                 </el-dropdown-item>
               </el-dropdown-menu>
@@ -261,11 +259,7 @@ onBeforeUnmount(() => {
   height: 100%;
   /* 侧栏自身不滚动，只有菜单区 .nav 滚动 */
   overflow: hidden;
-  padding: var(--sp-4) var(--sp-3) var(--sp-3);
-  /*
-   * 深靛蓝侧栏：与浅色页面底色形成左重右轻的分区，是全站唯一的「深色块」。
-   * 深色主题下侧栏比页面底色亮一档（#111827 > #0B1220），边界依然可辨。
-   */
+  padding: var(--sp-5) var(--sp-3) var(--sp-3);
   background: var(--c-side);
   border-right: 1px solid var(--c-side-border);
   transition: width var(--dur-base) var(--ease-out);
@@ -280,19 +274,19 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: var(--sp-1) var(--sp-2) var(--sp-5);
+  padding: var(--sp-1) var(--sp-2) var(--sp-8);
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--r-md);
-  /* 侧栏底色很深，品牌色需要提亮才看得清 */
-  background: var(--c-side-accent);
-  color: var(--c-side);
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--c-brand);
+  color: #fff;
+  box-shadow: 0 4px 10px rgb(79 70 229 / 16%);
 }
 
 .brand-text {
@@ -302,8 +296,8 @@ onBeforeUnmount(() => {
 }
 
 .brand-name {
-  font-size: var(--fs-md);
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 750;
   letter-spacing: -0.01em;
   color: var(--c-side-ink);
   line-height: 1.2;
@@ -318,7 +312,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   /* 菜单过长时在侧栏内滚动，滚到底不带动页面 */
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -329,7 +323,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  min-height: 40px;
+  min-height: 42px;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-md);
   color: var(--c-side-ink-2);
@@ -346,7 +340,7 @@ onBeforeUnmount(() => {
 /* 选中态：底色 + 左侧竖条，不依赖颜色单独传达信息 */
 .nav-item.active {
   background: var(--c-side-active);
-  color: var(--c-side-ink);
+  color: var(--c-brand);
 }
 
 .nav-item.active::before {
@@ -355,7 +349,7 @@ onBeforeUnmount(() => {
   left: -6px;
   top: 50%;
   width: 3px;
-  height: 18px;
+  height: 20px;
   border-radius: var(--r-full);
   background: var(--c-side-accent);
   transform: translateY(-50%);
@@ -374,7 +368,7 @@ onBeforeUnmount(() => {
 
 .nav-label {
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: 550;
   line-height: 1.3;
   white-space: nowrap;
 }
@@ -383,11 +377,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.nav-hint {
-  font-size: 11px;
-  color: var(--c-side-ink-2);
-  white-space: nowrap;
-}
 
 .is-collapsed .nav-text,
 .is-collapsed .brand-text {
@@ -462,21 +451,11 @@ onBeforeUnmount(() => {
   height: var(--layout-topbar);
   flex: none;
   padding: 0 var(--layout-gutter);
-  /*
-   * 半透明顶栏 + 模糊：需要同时适配两套主题，故用 color-mix 从卡片色派生，
-   * 而不是写死白色（写死白色在深色下会变成一条亮带）。
-   */
   background: color-mix(in srgb, var(--c-surface) 88%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--c-border);
 }
 
-.topbar-title {
-  font-size: var(--fs-md);
-  font-weight: 600;
-  /* 页面标题是当前层级的主文字，用 --c-ink 而非继承 body 的 --c-ink-2 */
-  color: var(--c-ink);
-}
 
 .topbar-right {
   display: flex;
@@ -555,10 +534,6 @@ onBeforeUnmount(() => {
   color: var(--c-ink-3);
 }
 
-.menu-note {
-  font-size: var(--fs-xs);
-  color: var(--c-ink-3);
-}
 
 .main {
   flex: 1;
@@ -566,7 +541,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--sp-6) var(--layout-gutter) var(--sp-10);
+  padding: var(--sp-8) var(--layout-gutter) var(--sp-10);
 }
 
 .main > :deep(*) {
@@ -584,6 +559,38 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--c-brand);
   outline-offset: -2px;
 }
+
+/* Compact navigation and breadcrumb hierarchy. */
+.nav-heading {
+  margin: 0 var(--sp-3) var(--sp-2);
+  color: var(--c-side-ink-2);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .1em;
+}
+
+.is-collapsed .nav-heading { display: none; }
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--c-ink-3);
+  font-size: var(--fs-sm);
+}
+
+.breadcrumbs strong {
+  overflow: hidden;
+  color: var(--c-ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.breadcrumb-separator { color: var(--c-ink-4); }
+
+:global(html.dark) .brand-mark { color: #0b1220; }
 
 /* ============================== 窄屏 ============================== */
 
@@ -626,7 +633,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 900px) {
   .main {
-    padding-top: var(--sp-4);
+    padding-top: var(--sp-5);
   }
 }
 

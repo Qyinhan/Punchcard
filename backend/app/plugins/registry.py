@@ -11,6 +11,7 @@
 """
 import importlib.util
 import logging
+import re
 import sys
 import threading
 import time
@@ -27,6 +28,7 @@ from .base import CONFIG_FIELD_TYPES, CREDENTIAL_FIELD_TYPES, BasePlugin
 logger = logging.getLogger(__name__)
 
 _PLUGIN_ATTR = "plugin"
+_PLATFORM_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 class PluginRegistry:
@@ -150,7 +152,6 @@ class PluginRegistry:
             previous_plugins = dict(self._plugins)
             previous_dirs = dict(self._dirs)
             previous_modules = dict(self._module_names)
-            previous_failures = dict(self._load_failures)
 
         # 目录 → 上次注册的平台，用于「本次加载失败时复用旧实例」
         dir_to_platform = {path: platform for platform, path in previous_dirs.items()}
@@ -172,8 +173,7 @@ class PluginRegistry:
             dirs[stale_platform] = sub
             if stale_platform in previous_modules:
                 modules[stale_platform] = previous_modules[stale_platform]
-            # 上次就已经失败、这次仍未修复时保留原来的原因
-            failures[stale_platform] = previous_failures.get(stale_platform) or reason
+            failures[stale_platform] = reason
             logger.warning(
                 "插件 %s 本次加载失败，暂用上一次的实例展示；在修复前不执行任务", sub.name
             )
@@ -188,9 +188,13 @@ class PluginRegistry:
                 continue
             try:
                 self._validate(plugin, plugins)
+                if plugin.platform != sub.name:
+                    raise ValueError("插件 platform 必须与目录名称相同")
             except ValueError as exc:
                 errors.append({"path": sub.name, "error": str(exc)})
                 logger.warning("跳过插件 %s: %s", sub.name, exc)
+                if module_name:
+                    self._unload_module(module_name)
                 _reuse_stale(sub, str(exc))
                 continue
             plugins[plugin.platform] = plugin
@@ -226,12 +230,16 @@ class PluginRegistry:
         """校验插件元信息；不合法时抛 ValueError（只跳过该插件，不影响其他插件）。"""
         if not plugin.platform:
             raise ValueError(f"{type(plugin).__name__} 必须定义 platform")
+        if not _PLATFORM_PATTERN.fullmatch(plugin.platform):
+            raise ValueError("platform 只允许小写字母、数字、下划线和连字符，最多 64 字符")
         if plugin.platform in existing:
             raise ValueError(f"平台标识重复: {plugin.platform}")
 
         for spec in plugin.credential_fields:
             if spec.type not in CREDENTIAL_FIELD_TYPES:
                 raise ValueError(f"凭证字段 {spec.key} 的控件类型不支持: {spec.type}")
+            if spec.type == "password" and not spec.sensitive:
+                raise ValueError(f"密码控件 {spec.key} 必须标记为敏感字段")
         for spec in plugin.config_fields:
             if spec.type not in CONFIG_FIELD_TYPES:
                 raise ValueError(f"配置字段 {spec.key} 的控件类型不支持: {spec.type}")
@@ -272,16 +280,22 @@ class PluginRegistry:
             sys.modules[module_name] = module
             spec.loader.exec_module(module)
         except Exception as exc:  # noqa: BLE001  单个插件失败不能影响其他插件
-            logger.warning("加载用户插件 %s 失败: %s", path.name, exc)
-            for name in list(sys.modules):
-                if name == module_name or name.startswith(module_name + "."):
-                    sys.modules.pop(name, None)
-            detail = f"{type(exc).__name__}: {exc}"[:300]
-            return None, None, f"加载时抛出异常（{detail}）"
+            # 导入异常可能包含第三方请求的 Token/URL；诊断接口仅公开异常类型。
+            logger.warning("加载用户插件 %s 失败: %s", path.name, type(exc).__name__)
+            self._unload_module(module_name)
+            return None, None, f"加载异常（{type(exc).__name__}）"
         plugin = getattr(module, _PLUGIN_ATTR, None)
         if not isinstance(plugin, BasePlugin):
+            self._unload_module(module_name)
             return None, None, f"入口模块必须导出继承 BasePlugin 的 {_PLUGIN_ATTR} 实例"
         return plugin, module_name, None
+
+    @staticmethod
+    def _unload_module(module_name: str) -> None:
+        """清理未成功注册的模块，避免多次扫描后残留旧代码。"""
+        for name in list(sys.modules):
+            if name == module_name or name.startswith(module_name + "."):
+                sys.modules.pop(name, None)
 
     # ---------- 启停持久化 ----------
 
@@ -330,11 +344,12 @@ class PluginRegistry:
         Raises:
             ValueError: 平台未注册时抛出。
         """
-        plugin = self.get(platform)  # 校验存在
         with self._lock:
+            plugin = self.get(platform)  # 校验存在
+            # 先提交持久化更改，提交失败时内存状态保持原样。
+            with session_scope() as db:
+                self._upsert_plugin(db, platform, plugin.name, enabled)
             self._enabled[platform] = bool(enabled)
-        with session_scope() as db:
-            self._upsert_plugin(db, platform, plugin.name, enabled)
         logger.info("插件 %s 已%s", platform, "启用" if enabled else "停用")
 
     def reload(self) -> None:

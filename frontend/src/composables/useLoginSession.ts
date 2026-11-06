@@ -120,7 +120,7 @@ export function useLoginSession({ getAccountId, onSuccess }: UseLoginSessionOpti
         case 'success': {
           // 后端先落库再宣告成功；saved=false 表示凭证仍在保存或保存失败，
           // 此时不能提示「登录成功」，否则用户会以为凭证已经可用。
-          if (state.saved === false) {
+          if (state.saved !== true) {
             codePending.value = false
             loginStage.value = 'initializing'
             loginBusy.value = true

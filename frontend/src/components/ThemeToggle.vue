@@ -20,7 +20,7 @@ interface Option {
 }
 
 const options: Option[] = [
-  { value: 'auto', label: '自动', hint: '白天浅色，夜间深色', icon: Monitor },
+  { value: 'auto', label: '自动', hint: '跟随系统设置', icon: Monitor },
   { value: 'light', label: '浅色', hint: '始终使用浅色主题', icon: Sunny },
   { value: 'dark', label: '深色', hint: '始终使用深色主题', icon: Moon },
 ]

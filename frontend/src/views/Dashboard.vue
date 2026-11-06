@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowRight, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowRight, CircleCheck, Calendar, Refresh, User, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
 
 import EmptyState from '../components/EmptyState.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -76,13 +76,15 @@ const metrics = computed(() => {
   return [
     {
       key: 'accounts',
-      label: '账户总数',
+      label: '账户',
+      icon: User,
       value: s?.account_total ?? 0,
       note: `已启用 ${s?.account_enabled ?? 0}`,
     },
     {
       key: 'done',
-      label: '今日完成账户',
+      label: '今日完成',
+      icon: CircleCheck,
       value: s?.today_completed_accounts ?? 0,
       note:
         partial > 0
@@ -93,15 +95,17 @@ const metrics = computed(() => {
     {
       key: 'failed',
       label: '今日失败',
+      icon: WarningFilled,
       value: s?.today_failed ?? 0,
       note: skipped > 0 ? `另有 ${skipped} 次错过窗口已跳过` : '暂无失败记录',
       tone: 'bad' as const,
     },
     {
       key: 'week',
-      label: '近 7 天成功',
+      label: '7 天成功',
+      icon: Calendar,
       value: s?.week_success ?? 0,
-      note: `已加载 ${s?.plugin_count ?? 0} 个平台插件`,
+      note: `已接入 ${s?.plugin_count ?? 0} 个平台`,
     },
   ]
 })
@@ -131,12 +135,12 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <PageHeader title="概览" description="今日签到进度、账户状态与最近执行记录。">
+    <PageHeader title="概览" description="掌握任务进度与执行结果。">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         <!-- 纯跳转用链接：支持中键/新标签页打开 -->
         <el-button tag="router-link" to="/accounts" type="primary" :icon="VideoPlay">
-          去签到
+          管理账户
         </el-button>
       </template>
     </PageHeader>
@@ -149,7 +153,12 @@ onMounted(load)
     <!-- 指标区 -->
     <section class="metrics" aria-label="关键指标">
       <article v-for="m in metrics" :key="m.key" class="metric card">
-        <p class="metric-label">{{ m.label }}</p>
+        <div class="metric-head">
+          <p class="metric-label">{{ m.label }}</p>
+          <span class="metric-icon" :class="m.tone" aria-hidden="true">
+            <el-icon :size="17"><component :is="m.icon" /></el-icon>
+          </span>
+        </div>
         <p class="metric-value mono" :class="m.tone">{{ m.value }}</p>
         <p class="metric-note">{{ m.note }}</p>
       </article>
@@ -159,9 +168,9 @@ onMounted(load)
       <!-- 今日进度 -->
       <section class="card progress-card" aria-labelledby="progress-title">
         <div class="card-head">
-          <h2 id="progress-title" class="card-title">今日签到进度</h2>
+          <h2 id="progress-title" class="card-title">今日进度</h2>
           <span class="card-sub">
-            {{ progress.total ? `${progress.done} / ${progress.total} 个启用账户已完成` : '暂无启用账户' }}
+            {{ progress.total ? `${progress.done} / ${progress.total} 个账户` : '暂无启用账户' }}
           </span>
         </div>
 
@@ -170,14 +179,14 @@ onMounted(load)
           <span class="sched-dot" aria-hidden="true"></span>
           <span>{{
             scheduler === null
-              ? '调度状态未知'
+              ? '状态未知'
               : scheduler.running
-                ? '调度器运行中'
-                : '调度器未运行'
+                ? '调度正常'
+                : '调度已停止'
           }}</span>
           <span v-if="schedulerNextRun" class="sched-meta">下次扫描 {{ schedulerNextRun }}</span>
           <span v-if="scheduler?.active_runs" class="sched-meta">
-            正在执行 {{ scheduler.active_runs }} 个
+            执行中 {{ scheduler.active_runs }} 个
           </span>
         </p>
 
@@ -201,8 +210,7 @@ onMounted(load)
             <div class="quick-main">
               <span class="quick-name">{{ account.name }}</span>
               <span class="quick-meta">
-                每日 {{ account.schedule_time }} · 上次
-                {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未签到' }}
+                每日 {{ account.schedule_time }} · 最近 {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '未执行' }}
               </span>
             </div>
             <el-button
@@ -219,8 +227,8 @@ onMounted(load)
         <EmptyState
           v-else-if="!loading"
           compact
-          title="还没有可签到的账户"
-          description="添加账户并启用后，可在这里一键签到。"
+          title="暂无启用账户"
+          description="添加账户后即可开始。"
         >
           <el-button tag="router-link" to="/accounts" type="primary" size="small">新增账户</el-button>
         </EmptyState>
@@ -229,7 +237,7 @@ onMounted(load)
       <!-- 最近动态 -->
       <section class="card" aria-labelledby="recent-title">
         <div class="card-head">
-          <h2 id="recent-title" class="card-title">最近签到动态</h2>
+          <h2 id="recent-title" class="card-title">最近执行</h2>
           <el-button tag="router-link" to="/logs" link type="primary">
             查看全部
             <el-icon :size="12"><ArrowRight /></el-icon>
@@ -256,10 +264,10 @@ onMounted(load)
 
         <EmptyState
           v-else-if="!loading"
-          title="还没有签到记录"
-          description="手动触发一次签到，或等待定时任务执行后，这里会显示执行结果。"
+          title="暂无执行记录"
+          description="任务运行后，记录会显示在这里。"
         >
-          <el-button tag="router-link" to="/accounts" size="small">前往账户</el-button>
+          <el-button tag="router-link" to="/accounts" size="small">管理账户</el-button>
         </EmptyState>
       </section>
     </div>
@@ -290,8 +298,31 @@ onMounted(load)
 }
 
 .metric {
-  padding: var(--sp-4) var(--sp-5);
+  padding: 22px 24px;
+  min-height: 148px;
+  position: relative;
+  overflow: hidden;
 }
+
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metric-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--c-brand-soft);
+  color: var(--c-brand);
+}
+
+.metric-icon.ok { background: var(--c-ok-soft); color: var(--c-ok); }
+.metric-icon.bad { background: var(--c-bad-soft); color: var(--c-bad); }
 
 .metric-label {
   font-size: var(--fs-sm);
@@ -299,9 +330,9 @@ onMounted(load)
 }
 
 .metric-value {
-  margin-top: var(--sp-1);
-  font-size: var(--fs-3xl);
-  font-weight: 600;
+  margin-top: 10px;
+  font-size: 34px;
+  font-weight: 700;
   line-height: 1.15;
   color: var(--c-ink);
 }
@@ -315,7 +346,7 @@ onMounted(load)
 }
 
 .metric-note {
-  margin-top: var(--sp-1);
+  margin-top: 6px;
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
 }
@@ -324,7 +355,7 @@ onMounted(load)
 
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr);
   gap: var(--sp-4);
   align-items: start;
 }
@@ -370,7 +401,7 @@ onMounted(load)
 
 .progress-track {
   flex: 1;
-  height: 8px;
+  height: 10px;
   border-radius: var(--r-full);
   background: var(--c-surface-3);
   overflow: hidden;
@@ -381,6 +412,7 @@ onMounted(load)
   border-radius: var(--r-full);
   background: var(--c-brand);
   transition: width var(--dur-slow) var(--ease-out);
+  box-shadow: 0 0 0 1px rgb(79 70 229 / 5%);
 }
 
 .progress-value {
@@ -490,7 +522,7 @@ onMounted(load)
 }
 
 .timeline-msg {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: var(--fs-sm);
   color: var(--c-ink-2);
   line-height: 1.5;

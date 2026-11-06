@@ -22,7 +22,7 @@ from app.core.auth import (
     set_session_cookie,
     verify_password,
 )
-from app.core.database import get_db
+from app.core.database import engine, get_db
 from app.models.user import Session as SessionModel
 from app.models.user import User
 
@@ -69,12 +69,20 @@ def setup(data: SetupIn, request: Request, db: Session = Depends(get_db)):
     username = data.username.strip()
     if not username:
         raise HTTPException(400, "用户名不能为空")
+    # 密码哈希在获取写锁之前计算，避免占用 SQLite 独占写锁进行 CPU 工作。
+    password_hash = hash_password(data.password)
     with _setup_lock:
+        # 进程内锁挡不住两个 worker 同时初始化。SQLite 用 BEGIN IMMEDIATE
+        # 串行化「检查用户数 → 插入管理员」，避免不同用户名绕过唯一索引。
+        if engine.dialect.name == "sqlite":
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         if _users_count(db) > 0:
+            db.rollback()
             raise HTTPException(403, "系统已初始化，无法重复创建管理员")
         if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
+            db.rollback()
             raise HTTPException(400, "用户名已存在")
-        user = User(username=username, password_hash=hash_password(data.password))
+        user = User(username=username, password_hash=password_hash)
         db.add(user)
         try:
             db.commit()
@@ -83,7 +91,6 @@ def setup(data: SetupIn, request: Request, db: Session = Depends(get_db)):
             db.rollback()
             raise HTTPException(403, "系统已初始化，无法重复创建管理员")
         db.refresh(user)
-    token = create_session(db, user.id)
     token = create_session(db, user.id)
     logger.info("已创建管理员账户: %s", username)
     response = Response()

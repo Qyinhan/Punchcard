@@ -3,6 +3,7 @@
 新增平台时，继承 :class:`BasePlugin` 并实现 :meth:`BasePlugin.checkin`。
 """
 import copy
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -89,6 +90,8 @@ def _coerce_config_value(spec: FieldSpec, value: Any) -> Any:
             number = float(value)
         except (TypeError, ValueError):
             raise ValueError(f"配置项需为数字: {spec.label}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"配置项需为有限数字: {spec.label}")
         return int(number) if number.is_integer() else number
 
     allowed = [opt.get("value") for opt in spec.options]

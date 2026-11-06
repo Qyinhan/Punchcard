@@ -35,7 +35,11 @@ def read_credentials(raw: str) -> tuple[dict, bool]:
         data = decrypt_json(raw)
     except (InvalidToken, ValueError, TypeError):
         return {}, False
-    return (data if isinstance(data, dict) else {}), True
+    # 密文虽可解密，但 JSON 根节点不是对象也属于损坏的凭证格式。
+    # 写路径必须拒绝合并，而不是把它当成空凭证覆盖。
+    if not isinstance(data, dict):
+        return {}, False
+    return data, True
 
 
 def require_credentials(raw: str) -> dict:

@@ -48,12 +48,12 @@ withDefaults(defineProps<Props>(), { description: '', compact: false })
 .empty-icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: var(--sp-1);
-  border-radius: var(--r-full);
-  background: var(--c-surface-3);
-  color: var(--c-ink-3);
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--sp-2);
+  border-radius: 14px;
+  background: var(--c-brand-soft);
+  color: var(--c-brand);
 }
 
 .compact .empty-icon {

@@ -91,16 +91,24 @@ class BilibiliPlugin(BasePlugin):
                 resp = client.get(_NAV_URL, headers=_HEADERS, cookies=cookies)
                 resp.raise_for_status()
                 data = resp.json()
+        except httpx.HTTPStatusError as exc:
+            logger.warning("B站导航接口返回 HTTP %s", exc.response.status_code)
+            return CheckinResult(success=False, message=f"B站接口错误（HTTP {exc.response.status_code}）")
         except httpx.RequestError as exc:
-            logger.warning("B站登录请求失败: %s", exc)
-            return CheckinResult(success=False, message=f"网络请求失败: {exc}")
-        except ValueError:
+            logger.warning("B站请求失败 type=%s", type(exc).__name__)
+            return CheckinResult(success=False, message="网络请求失败，请稍后重试")
+        except (ValueError, TypeError):
             return CheckinResult(success=False, message="响应解析失败，可能被风控拦截")
+
+        if not isinstance(data, dict):
+            return CheckinResult(success=False, message="B站接口返回了未知格式的数据")
 
         code = data.get("code", -1)
         if code == 0:
-            uname = data.get("data", {}).get("uname", "未知用户")
-            level = data.get("data", {}).get("level_info", {}).get("current_level", "?")
+            detail = data.get("data") if isinstance(data.get("data"), dict) else {}
+            level_info = detail.get("level_info") if isinstance(detail.get("level_info"), dict) else {}
+            uname = detail.get("uname", "未知用户")
+            level = level_info.get("current_level", "?")
             return CheckinResult(
                 success=True,
                 message=f"登录成功 | 用户：{uname} | 等级：LV{level}",

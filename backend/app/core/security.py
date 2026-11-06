@@ -28,13 +28,17 @@ def _load_or_create_key() -> bytes:
         return settings.secret_key.encode()
     if _key_file.exists():
         return _key_file.read_bytes().strip()
+    # O_EXCL 避免多个进程首次启动时同时生成不同的密钥并相互覆盖。
+    # 原子创建时就使用 0600，而不是写完后才 chmod。
+    import os
+
     key = Fernet.generate_key()
-    _key_file.write_bytes(key)
-    # Linux 下限制为仅属主可读写，避免同机其它用户读到加密密钥
     try:
-        _key_file.chmod(0o600)
-    except OSError:
-        pass
+        fd = os.open(_key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _key_file.read_bytes().strip()
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(key)
     return key
 
 

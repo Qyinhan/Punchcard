@@ -164,15 +164,15 @@ html.dark .skip-link {
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-5);
+  gap: var(--sp-6);
 }
 
 /* 卡片：全站统一容器，靠边框而非阴影分层 */
 .card {
   background: var(--c-surface);
   border: 1px solid var(--c-border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--sh-xs);
+  border-radius: 14px;
+  box-shadow: 0 2px 10px -7px rgb(15 23 42 / 16%);
 }
 
 .card-pad {
@@ -184,13 +184,13 @@ html.dark .skip-link {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
+  padding: 19px var(--sp-5);
   border-bottom: 1px solid var(--c-border);
 }
 
 .card-title {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 650;
   color: var(--c-ink);
 }
 

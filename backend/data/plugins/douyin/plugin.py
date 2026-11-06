@@ -61,9 +61,6 @@ class DouyinPlugin(BasePlugin):
         extra.pop("base_schedule_time", None)
         return extra
 
-    def login(self, phone: str = "", **kwargs) -> dict:
-        raise NotImplementedError("抖音登录请使用 create_login_session 会话")
-
     def create_login_session(self, account_id: int):
         """创建抖音扫码登录会话（无头浏览器 + 扫码确认交互）。
 
@@ -108,8 +105,12 @@ class DouyinPlugin(BasePlugin):
         targets = extra.get("targets") or []
         if isinstance(targets, str):
             targets = [t.strip() for t in targets.replace("\n", ",").split(",") if t.strip()]
+        elif isinstance(targets, list):
+            targets = [t.strip() for t in targets if isinstance(t, str) and t.strip()]
         else:
-            targets = [t.strip() for t in targets if str(t).strip()]
+            return CheckinResult(success=False, message="目标好友配置格式不正确")
+        # 昵称重复会造成同日重复发送；顺序去重并限制单次执行规模。
+        targets = list(dict.fromkeys(targets))[:200]
         if not targets:
             return CheckinResult(success=False, message="未选择目标好友，请同步好友列表并勾选")
 

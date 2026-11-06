@@ -3,7 +3,8 @@
 不提供 Web 上传安装 / 卸载：插件是会被执行的 Python 代码，应由有服务器文件
 权限的管理员放到 ``backend/data/plugins/`` 下。接口只负责展示与启停。
 """
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import func, select
 
 from app.core.database import session_scope
@@ -11,6 +12,12 @@ from app.models import Account, Plugin
 from app.plugins.registry import registry
 
 router = APIRouter(prefix="/api/plugins", tags=["plugins"])
+
+
+class PluginEnabledPayload(BaseModel):
+    """严格的启停参数，拒绝把字符串 ``'false'`` 误当成 True。"""
+
+    enabled: StrictBool
 
 
 def _require_platform(platform: str) -> None:
@@ -60,15 +67,14 @@ def plugin_diagnostics() -> dict:
 
 
 @router.put("/{platform}")
-def set_plugin_enabled(platform: str, payload: dict = Body(default={})) -> dict:
+def set_plugin_enabled(platform: str, payload: PluginEnabledPayload) -> dict:
     """启用 / 停用插件。
 
     停用后该平台不可新建账户，也不会再自动签到；已保存的配置与凭证保留。
     """
     _require_platform(platform)
-    enabled = bool((payload or {}).get("enabled", True))
-    registry.set_enabled(platform, enabled)
-    return {"platform": platform, "enabled": enabled}
+    registry.set_enabled(platform, payload.enabled)
+    return {"platform": platform, "enabled": payload.enabled}
 
 
 @router.post("/reload")

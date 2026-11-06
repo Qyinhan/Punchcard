@@ -27,7 +27,7 @@ from sqlalchemy import or_, select, update
 
 from app.core.config import TIMEZONE, now, settings
 from app.core.database import session_scope
-from app.core.errors import public_error
+from app.core.errors import public_error, redact
 from app.core.security import decrypt_json
 from app.models import Account, CheckinLog
 from app.plugins.registry import registry
@@ -258,7 +258,7 @@ def _execute(lease: Lease, source: str) -> RunOutcome | None:
             )
             plugin_enabled = registry.is_enabled(account.platform)
             plugin = registry.get(account.platform) if registry.has(account.platform) else None
-    except Exception as exc:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         logger.exception("读取账户快照失败 account_id=%s", lease.account_id)
         return _record(
             lease, source, started, "failed", "读取账户信息失败", fallback="读取账户信息失败"
@@ -304,12 +304,13 @@ def _execute(lease: Lease, source: str) -> RunOutcome | None:
     try:
         result = plugin.checkin(credentials, extra)
     except Exception as exc:  # noqa: BLE001
-        logger.exception("签到异常 account_id=%s", account_id)
+        # HTTP 客户端异常可能携带带签名的 URL / Cookie；不记录原始堆栈文本。
+        logger.error("签到异常 account_id=%s type=%s", account_id, type(exc).__name__)
         _code, message = public_error(exc, "签到执行异常")
         return _record(lease, source, started, "failed", message, snapshot=snapshot)
 
     success = bool(getattr(result, "success", False))
-    message = str(getattr(result, "message", "") or "")
+    message = redact(getattr(result, "message", "") or "", limit=2000)
     status = str(getattr(result, "status", "") or "").strip().lower()
     if status not in _RESULT_STATUSES:
         status = "success" if success else "failed"
@@ -345,6 +346,24 @@ def _record(
     失败与跳过不改变 ``last_checkin_at``，也不重排下一次执行时间。
     """
     duration_ms = int((time.time() - started) * 1000)
+    # 插件回调可能执行任意代码，必须放在数据库事务之外。
+    updated_extra_json: str | None = None
+    if (
+        status in _COMPLETED_STATUSES
+        and plugin is not None
+        and extra is not None
+        and schedule_time is not None
+    ):
+        try:
+            updated_extra = plugin.on_schedule_time_set(schedule_time, extra)
+            if not isinstance(updated_extra, dict):
+                raise ValueError("插件返回了非法配置")
+            updated_extra_json = json.dumps(updated_extra, ensure_ascii=False, allow_nan=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "规划下次执行时间失败 account_id=%s type=%s",
+                lease.account_id, type(exc).__name__,
+            )
     try:
         with session_scope() as db:
             if snapshot is None:
@@ -360,20 +379,15 @@ def _record(
                 account_name=name,
                 platform=platform,
                 status=status,
-                message=message[:2000],
+                message=redact(message, limit=2000),
                 source=source,
                 duration_ms=duration_ms,
             )
             db.add(log)
             if account is not None and status in _COMPLETED_STATUSES and _owns_lease(db, lease):
                 account.last_checkin_at = now()
-                if plugin is not None and extra is not None and schedule_time is not None:
-                    # 有确定结果后允许插件重新规划下一次执行时间（防风控随机浮动）
-                    try:
-                        updated_extra = plugin.on_schedule_time_set(schedule_time, extra)
-                        account.extra_config = json.dumps(updated_extra, ensure_ascii=False)
-                    except Exception:  # noqa: BLE001  规划失败不应影响结果落库
-                        logger.exception("规划下次执行时间失败 account_id=%s", lease.account_id)
+                if updated_extra_json is not None:
+                    account.extra_config = updated_extra_json
                 db.add(account)
             db.flush()
             log_id = log.id
@@ -396,7 +410,7 @@ def _write_skip_log(
                     account_name=name,
                     platform=platform,
                     status="skipped",
-                    message=message[:2000],
+                    message=redact(message, limit=2000),
                     source="auto",
                     duration_ms=0,
                 )

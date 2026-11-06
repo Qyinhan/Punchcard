@@ -27,7 +27,7 @@
 
 ## 快速开始
 
-前提：已安装 Python 3.10+、符合 `frontend/package.json` 要求的 Node.js 与 npm。命令从**项目根目录**开始执行。
+前提：已安装 Python 3.10+、Node.js `^20.19.0` 或 `>=22.12.0`（当前 Vite 8 的要求）与 npm。命令从**项目根目录**开始执行。
 
 ### 1. 启动后端
 
@@ -77,7 +77,7 @@ npm run dev
 以下以 `/opt/punchcard` 为安装目录，建议使用非 root 专用账户，并在可信反向代理后启用 HTTPS。
 
 ```bash
-# 安装基础依赖；Node.js 版本应满足前端项目实际要求
+# 安装基础依赖；发行版自带 Node.js 可能过旧，必须检查 node -v 是否符合 Vite 要求
 sudo apt update
 sudo apt install -y python3 python3-venv nodejs npm
 
@@ -125,6 +125,7 @@ journalctl -u punchcard -n 100 --no-pager
 | `PUNCHCARD_RELOAD` | 关闭 | 开发热重载；生产严禁启用 |
 | `PUNCHCARD_CHROME_NO_SANDBOX` | 关闭 | 特殊 root 环境的 Chromium 配置，有安全风险 |
 | `PUNCHCARD_TRUSTED_PROXY` | 关闭 | 仅可信反向代理环境中使用 |
+| `PUNCHCARD_TRUSTED_PROXY_IPS` | 空（默认只信任回环地址） | 信任 `X-Forwarded-For` 的直连反向代理 IP，多个 IP 用英文逗号分隔 |
 | `PUNCHCARD_COOKIE_SECURE` | 关闭 | 配置 Cookie 安全标记，HTTPS 部署建议开启 |
 | `PUNCHCARD_DEBUG_LOGIN` | 关闭 | 登录调试输出；生产保持关闭 |
 
@@ -135,7 +136,8 @@ journalctl -u punchcard -n 100 --no-pager
 - `backend/data/punchcard.db` 与其**对应的加密主密钥**必须一并保管。默认密钥文件位于 `backend/data/secret.key`；如果密钥通过 `PUNCHCARD_SECRET_KEY` 提供，需单独安全备份其值。
 - 如果直接复制 SQLite 文件，建议先停服务；在线备份必须采用 SQLite 一致性备份机制，不能忽略 WAL 数据。
 - **不要因解密失败而删除或重新生成 `secret.key`**，这可能导致现有凭证无法恢复。
-- `backend/data/`、真实 Cookie、Token、数据库和调试文件均应视为敏感数据，不能公开提交到 Git 仓库。
+- `backend/data/`、真实 Cookie、Token、数据库和调试文件均应视为敏感数据，不能公开提交到 Git 仓库。若曾将这些文件打包或分享，应确认分享范围并视情况轮换已暴露的凭证。
+- 登录调试截图与 HTML 默认不再落盘；仅在显式设置 `PUNCHCARD_DEBUG_LOGIN=1` 时生成。诊断文件可能包含二维码、手机号或验证信息，使用完应妥善清理。
 
 ## 编写平台插件
 

@@ -29,8 +29,7 @@ backend/.pytest-tmp/
 .vscode/
 *.swp
 
-# Agent 指南与审查产物（本地专用，不入库）
-AGENTS.md
+# 审查产物（本地专用，不入库）；AGENTS.md 是可共享的项目开发约定。
 code_modifications.txt
 
 # Playwright MCP 快照（本地验证产物）

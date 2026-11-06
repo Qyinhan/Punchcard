@@ -1,0 +1,9 @@
+# 可选的 Python 静态检查配置；不引入生产依赖。
+# 中文注释解释约束和原因，公开接口使用简明 docstring，避免逐行解释显而易见的代码。
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["backend/data/debug", "backend/.venv", "backend/.pytest-tmp"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

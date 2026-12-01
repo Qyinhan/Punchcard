@@ -60,7 +60,13 @@ export interface Plugin {
   default_schedule_time: string
   login_supported: boolean
   login_mode: LoginMode
+  /** 未提供时兼容旧版插件的单一登录方式。 */
+  login_modes?: LoginMode[]
   friends_supported: boolean
+  /** 目标好友使用稳定 ID，而不是昵称。 */
+  friends_use_ids?: boolean
+  profile_supported?: boolean
+  following_supported?: boolean
   /** 界面强调色（HEX）；空串表示由前端按平台标识生成。 */
   accent_color: string
   enabled: boolean
@@ -78,6 +84,7 @@ export interface OrphanPlugin {
   name: string
   enabled: boolean
   account_count: number
+  state?: 'missing' | 'error'
 }
 
 // ---------------- 账户 ----------------
@@ -85,16 +92,27 @@ export interface OrphanPlugin {
 /** 已保存的非敏感凭证值（敏感字段不会出现在这里）。 */
 export type CredentialValues = Record<string, string>
 
+/** 同步好友：新插件以稳定 ID 标识好友，旧插件仍可返回昵称字符串。 */
+export interface FriendOption {
+  id: string
+  name: string
+  avatar?: string
+  handle?: string
+}
+
+export type FriendOptions = FriendOption[] | string[]
+
 /** 账户额外配置；由插件决定内容，前端只做透传与少量展示。 */
 export interface AccountExtraConfig {
   /** 插件规划的下次实际执行时间（HH:MM，可能含随机浮动）。 */
   next_schedule_time?: string
   /** 每日随机浮动分钟数。 */
   random_offset?: number
-  /** 同步好友得到的昵称列表。 */
-  friends?: string[]
-  /** 用户勾选的签到目标好友。 */
+  friends?: FriendOptions
+  /** 用户勾选的好友 ID；兼容旧插件的昵称目标。 */
   targets?: string[]
+  /** 后端记录已明确保存的目标类型，避免将历史昵称误认为 ID。 */
+  targets_kind?: 'id' | 'legacy'
   [key: string]: unknown
 }
 
@@ -177,6 +195,9 @@ export interface GeetestParams {
 /** `GET /api/accounts/{id}/login` 响应体（后端白名单输出，绝不含 Cookie）。 */
 export interface LoginSessionState {
   account_id: number
+  session_id: string
+  /** 恢复已有会话时显示正确的登录面板。 */
+  mode?: LoginMode
   stage: Exclude<LoginStage, ''>
   message?: string
   /** base64 PNG（不带 data: 前缀）。 */
@@ -228,7 +249,7 @@ export interface CheckinJobResult {
 
 /** `sync_friends` 任务的 result。 */
 export interface SyncFriendsResult {
-  friends: string[]
+  friends: FriendOptions
 }
 
 // ---------------- 日志 ----------------
@@ -236,6 +257,12 @@ export interface SyncFriendsResult {
 /** 执行结果：成功 / 失败 / 跳过（超出补执行窗口）/ 部分完成 / 未知。 */
 export type LogStatus = 'success' | 'failed' | 'skipped' | 'partial' | 'unknown'
 export type LogSource = 'auto' | 'manual'
+
+export interface TargetOutcome {
+  target: string
+  status: 'success' | 'failed' | 'partial' | 'unknown'
+  detail: string
+}
 
 /** 单条签到日志。 */
 export interface CheckinLog {
@@ -247,7 +274,9 @@ export interface CheckinLog {
   message: string
   source: LogSource
   executed_at: string
+  execution_date: string
   duration_ms: number
+  result_details?: TargetOutcome[] | null
 }
 
 /** `GET /api/logs` 分页响应。 */
@@ -284,6 +313,17 @@ export interface SchedulerStatus {
   catch_up_minutes: number
   lease_seconds: number
   max_concurrent_runs: number
+  last_tick_at?: string | null
+  last_tick_error?: string | boolean | null
+  overdue_runs?: number
+  queued_and_running_jobs?: number
+}
+
+export interface RuntimeStatus {
+  database_ok: boolean
+  scheduler_state: 'ok' | 'stopped' | 'error' | 'stalled' | 'overdue' | 'unknown'
+  disk_state: 'ok' | 'low' | 'critical' | 'unknown'
+  disk_free_mb: number | null
 }
 
 /** `GET /api/dashboard/stats` 响应体。 */
@@ -299,13 +339,16 @@ export interface DashboardStats {
   today_success_accounts: number
   /** 今日部分完成次数（多目标任务只有部分成功）。 */
   today_partial: number
+  today_unknown: number
   /** 今日已有确定结果的账户数（成功 + 部分 + 状态未知，按账户去重）。 */
   today_completed_accounts: number
+  today_enabled_completed_accounts: number
   /** 今日因超出补执行窗口被跳过的次数。 */
   today_skipped: number
   today_failed: number
   week_success: number
   scheduler: SchedulerStatus
+  runtime: RuntimeStatus
 }
 
 // ---------------- 插件诊断 ----------------

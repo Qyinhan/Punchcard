@@ -87,7 +87,7 @@ function syncMetaThemeColor(theme: ResolvedTheme): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (!meta) return
   // 与 tokens.css 里的 --c-bg 保持一致
-  meta.content = theme === 'dark' ? '#0b1220' : '#f8fafc'
+  meta.content = theme === 'dark' ? '#18181b' : '#ffffff'
 }
 
 /**
@@ -112,6 +112,7 @@ function applyTheme(theme: ResolvedTheme, withTransition: boolean): void {
 
   // Element Plus 的暗色变量由 html.dark 驱动
   root.classList.toggle('dark', theme === 'dark')
+  root.style.colorScheme = theme
   syncMetaThemeColor(theme)
 }
 

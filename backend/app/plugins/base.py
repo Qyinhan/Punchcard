@@ -56,6 +56,8 @@ class CheckinResult:
     message: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
     status: str = ""
+    # 明确的凭证缺失/平台限制不适合自动重试；旧插件保持原有默认值。
+    retryable: bool = True
 
 
 def _coerce_config_value(spec: FieldSpec, value: Any) -> Any:
@@ -135,8 +137,14 @@ class BasePlugin(ABC):
     #: 交互式登录方式，前端据此渲染对应登录面板：
     #: "qr" 扫码登录 / "geetest_sms" 极验+短信验证码 / 空串表示无交互登录
     login_mode: str = ""
+    #: 可选多登录方式；为空时兼容单一 login_mode 声明。
+    login_modes: list[str] = []
+    profile_supported: bool = False
+    following_supported: bool = False
     #: 是否支持同步好友列表（供前端勾选目标）
     friends_supported: bool = False
+    #: 好友必须由稳定 ID 标识；旧插件仍可使用昵称列表。
+    friends_use_ids: bool = False
     #: 界面强调色（HEX）；留空时前端按平台标识生成配色
     accent_color: str = ""
 
@@ -197,7 +205,13 @@ class BasePlugin(ABC):
             normalized[spec.key] = _coerce_config_value(spec, value)
         return normalized
 
-    def create_login_session(self, account_id: int):
+    def effective_login_modes(self) -> list[str]:
+        """返回支持的交互登录方式，兼容旧插件的单一方式。"""
+        if not self.login_supported:
+            return []
+        return list(self.login_modes) if self.login_modes else ([self.login_mode] if self.login_mode else [])
+
+    def create_login_session(self, account_id: int, mode: str | None = None):
         """创建一次交互式登录会话（如抖音验证码登录）。
 
         仅在 ``login_supported=True`` 时被调用。
@@ -210,8 +224,11 @@ class BasePlugin(ABC):
         """
         raise NotImplementedError(f"{self.__class__.__name__} 不支持交互式登录")
 
-    def list_friends(self, credentials: dict) -> list[str]:
-        """基于已保存的凭证，返回好友列表（昵称）。
+    def list_friends(self, credentials: dict) -> list[str] | list[dict[str, str]]:
+        """基于已保存的凭证，返回好友列表。
+
+        friends_use_ids=True 时返回包含 id、name 及可选 avatar、handle 的对象；
+        id 是稳定且不透明的字符串，发送目标仍为 string[]，不使用昵称定位。
 
         仅在 ``friends_supported=True`` 时被调用。
 
@@ -219,7 +236,7 @@ class BasePlugin(ABC):
             credentials: 解密后的凭证 dict。
 
         Returns:
-            好友昵称列表。
+            好友对象列表，或兼容旧插件的好友昵称列表。
         """
         raise NotImplementedError(f"{self.__class__.__name__} 不支持好友列表同步")
 
@@ -266,6 +283,10 @@ class BasePlugin(ABC):
             "default_schedule_time": self.default_schedule_time,
             "login_supported": self.login_supported,
             "login_mode": self.login_mode,
+            "login_modes": self.effective_login_modes(),
+            "profile_supported": self.profile_supported,
+            "following_supported": self.following_supported,
             "friends_supported": self.friends_supported,
+            "friends_use_ids": self.friends_use_ids,
             "accent_color": self.accent_color,
         }

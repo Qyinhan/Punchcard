@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="PunchCard">
-  <rect width="32" height="32" rx="8" fill="#0f5cd8" />
+  <rect width="32" height="32" rx="6" fill="#27272a" />
   <path
     d="M11 23V9h6.2c3 0 5 1.8 5 4.7 0 2.9-2 4.7-5 4.7H14V23h-3Zm3-7h3c1.3 0 2.1-.7 2.1-1.8S18.3 12 17 12h-3v4Z"
     fill="#fff"
   />
-  <circle cx="22.5" cy="22.5" r="2.5" fill="#7fb2ff" />
+  <circle cx="22.5" cy="22.5" r="2.5" fill="#a1a1aa" />
 </svg>

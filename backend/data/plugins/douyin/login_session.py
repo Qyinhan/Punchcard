@@ -22,6 +22,9 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+from app.core.errors import redact
+from app.core.plugin_resources import browser_guard
+
 from .browser import _launch_kwargs, _new_context, sanitize_cookies
 
 logger = logging.getLogger(__name__)
@@ -59,53 +62,68 @@ class LoginSession:
 
     def __init__(self, account_id: int) -> None:
         self.account_id = account_id
-        self._cmd: queue.Queue = queue.Queue()
-        self._state: dict = {}
+        self._cmd: queue.Queue = queue.Queue(maxsize=1)
+        self._state: dict = {"stage": "initializing"}
         self._state_lock = threading.Lock()
         self._thread = threading.Thread(
             target=self._run, daemon=True, name=f"douyin-login-{account_id}"
         )
-        self._created_at = time.time()
-        # 取消信号：close() 时立即置位，轮询内检测后提前退出，无需等待最长 180s
         self._cancel = threading.Event()
+        self._submitted: set[str] = set()
 
-    # ---------- HTTP 层（任意线程可调用） ----------
     def start(self) -> None:
-        """启动浏览器线程。"""
         self._thread.start()
 
+    def _submit(self, command: str, stage: str, payload: dict) -> None:
+        with self._state_lock:
+            if (
+                self._cancel.is_set() or command in self._submitted
+                or self._state.get("stage") != stage
+            ):
+                raise ValueError("当前登录阶段不能重复提交，请等待处理结果")
+            self._cmd.put_nowait((command, payload))
+            self._submitted.add(command)
+            self._state = {"stage": "initializing"}
+
     def show_qr(self) -> None:
-        """投递「展示二维码」命令。"""
-        self._cmd.put(("qr", {}, None))
+        self._submit("qr", "initializing", {})
 
     def send_code(self, phone: str = "") -> None:
-        """兼容接口：统一走扫码登录。"""
         self.show_qr()
 
     def solve_captcha(self, **_) -> None:
-        """兼容接口：扫码登录无需滑块验证。"""
-        pass
+        raise ValueError("扫码登录无需滑块验证")
 
     def submit_code(self, code: str = "") -> None:
-        """投递「提交验证码」命令（二次验证「收验证码」路线）。"""
-        self._cmd.put(("code", {"code": code}, None))
+        self._submit("code", "code", {"code": code})
 
     def close(self) -> None:
-        """投递「关闭」命令，结束浏览器线程。"""
-        self._cancel.set()  # 立即通知长轮询退出，无需等队列空出
-        self._cmd.put(("close", {}, None))
+        self._cancel.set()
+        with self._state_lock:
+            self._state = {"stage": "failed", "error": "登录已取消"}
+        # Playwright 只能由其所属线程关闭；阻塞调用仍在运行时保留全局名额。
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
+
+    def is_closed(self) -> bool:
+        return not self._thread.is_alive()
 
     def status(self) -> dict:
-        """返回当前会话状态副本（线程安全）。"""
         with self._state_lock:
             return dict(self._state)
 
-    # ---------- 浏览器线程 ----------
     def _run(self) -> None:
-        """浏览器线程主循环：初始化浏览器，随后串行消费命令队列。"""
-        playwright = sync_playwright().start()
-        browser = None
+        """线程独占 Chromium，并在成功、失败或取消后释放浏览器名额。"""
+        playwright, browser = None, None
+        acquired = False
         try:
+            # 与同步好友、签到任务共用进程级限额，不能因插件重新加载而失效。
+            acquired = browser_guard.acquire(blocking=False)
+            if not acquired:
+                raise RuntimeError("浏览器正在执行其他任务，请稍后重试")
+            if self._cancel.is_set():
+                return
+            playwright = sync_playwright().start()
             browser = playwright.chromium.launch(**_launch_kwargs())
             context = _new_context(browser)
             context.set_default_timeout(DEFAULT_TIMEOUT_MS)
@@ -113,36 +131,40 @@ class LoginSession:
             page.goto(LOGIN_URL, wait_until="domcontentloaded")
             self._context = context
             self._page = page
-            self._set_state({"stage": "initializing"})
             logger.info("抖音登录会话已就绪（账户 %s）", self.account_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("抖音登录浏览器初始化失败（账户 %s）", self.account_id)
-            self._set_state({"stage": "failed", "error": f"浏览器初始化失败: {exc}"})
+            while not self._cancel.is_set():
+                try:
+                    command, payload = self._cmd.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if self._cancel.is_set():
+                    break
+                try:
+                    result = self._dispatch(command, payload)
+                finally:
+                    self._cmd.task_done()
+                result.setdefault("stage", "failed")
+                self._set_state(result)
+                if result["stage"] in ("success", "failed"):
+                    break
+        except Exception as exc:
+            logger.warning("抖音登录失败 account_id=%s type=%s", self.account_id, type(exc).__name__)
+            # 不透传 Playwright 异常：其中可能包含输入框中的验证码和请求凭证。
+            message = redact(exc) if type(exc) is RuntimeError else "浏览器登录异常，请重试"
+            self._set_state({"stage": "failed", "error": message})
+        finally:
             if browser is not None:
                 try:
                     browser.close()
-                except Exception:  # noqa: BLE001
-                    pass
-            playwright.stop()
-            return
-
-        while True:
-            command, payload, _ = self._cmd.get()
-            if command == "close":
-                break
-            try:
-                result = self._dispatch(command, payload)
-            except Exception as exc:  # noqa: BLE001
-                logger.exception("登录命令 %s 失败（账户 %s）", command, self.account_id)
-                result = {"stage": "failed", "error": f"{command} 失败: {exc}"}
-            result.setdefault("stage", "failed")
-            self._set_state(result)
-
-        try:
-            browser.close()
-        except Exception:  # noqa: BLE001
-            pass
-        playwright.stop()
+                except Exception as exc:
+                    logger.warning("关闭登录浏览器失败 type=%s", type(exc).__name__)
+            if playwright is not None:
+                try:
+                    playwright.stop()
+                except Exception as exc:
+                    logger.warning("关闭 Playwright 失败 type=%s", type(exc).__name__)
+            if acquired:
+                browser_guard.release()
 
     def _dispatch(self, command: str, payload: dict) -> dict:
         """按命令名分发到对应流程方法。"""
@@ -155,7 +177,8 @@ class LoginSession:
     def _set_state(self, state: dict) -> None:
         """线程安全地更新会话状态。"""
         with self._state_lock:
-            self._state = state
+            if not self._cancel.is_set():
+                self._state = state
 
     # ---------- 扫码主流程 ----------
     def _do_qr_login(self) -> dict:
@@ -164,14 +187,14 @@ class LoginSession:
         # 确保打开登录弹窗
         self._ensure_login_modal(page)
 
-        deadline = time.time() + QR_WAIT_SECONDS
+        deadline = time.monotonic() + QR_WAIT_SECONDS
         last_qr = ""
         popup_first_seen = False   # 用于首次出现弹窗时 dump 调试信息
         confirm_attempts = 0       # 已尝试点击次数
         choice_seen = False        # 选择界面专属文本是否出现过（出现过才允许切输入框）
         MAX_CONFIRM_ATTEMPTS = 40  # 最多重试次数（覆盖整个扫码等待期，避免早期点空后永久停滞）
 
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if self._cancel.is_set():
                 raise RuntimeError("登录已取消")
             cookies = self._context.cookies()
@@ -641,8 +664,8 @@ class LoginSession:
         page.wait_for_timeout(2000)
         self._save_debug_screenshot(page)  # 诊断：提交后的页面状态，路径写入日志
 
-        deadline = time.time() + QR_WAIT_SECONDS
-        while time.time() < deadline:
+        deadline = time.monotonic() + QR_WAIT_SECONDS
+        while time.monotonic() < deadline:
             if self._cancel.is_set():
                 raise RuntimeError("登录已取消")
             cookies = self._context.cookies()
@@ -667,8 +690,10 @@ class LoginSession:
         Returns:
             True 表示已登录成功。
         """
-        deadline = time.time() + seconds
-        while time.time() < deadline:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self._cancel.is_set():
+                return False
             if self._has_session_cookie(self._context.cookies()):
                 return True
             if page.is_closed():

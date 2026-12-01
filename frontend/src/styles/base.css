@@ -44,18 +44,10 @@ body {
   min-height: 100dvh;
 }
 
-/*
- * 选区颜色跟随主题：浏览器默认选区在深色底上偏暗，和靛蓝品牌色也不搭。
- * 深色下用提亮品牌色做底 + 深色文字，保证选中文字仍然可读。
- */
+/* 选区使用品牌色与对应的高对比前景色。 */
 ::selection {
   background: var(--c-brand);
-  color: #fff;
-}
-
-html.dark ::selection {
-  background: var(--c-brand);
-  color: #0b1220;
+  color: var(--c-on-brand);
 }
 
 h1,
@@ -128,16 +120,11 @@ label {
   padding: var(--sp-2) var(--sp-4);
   border-radius: var(--r-md);
   background: var(--c-brand);
-  /* 与主按钮一致：浅色下白字，深色下深字压在提亮的品牌色上 */
-  color: #fff;
+  color: var(--c-on-brand);
   font-size: var(--fs-sm);
   font-weight: 500;
   transform: translateY(-200%);
   transition: transform var(--dur-fast) var(--ease-out);
-}
-
-html.dark .skip-link {
-  color: #0b1220;
 }
 
 .skip-link:focus-visible {
@@ -164,19 +151,18 @@ html.dark .skip-link {
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-6);
+  gap: var(--sp-5);
 }
 
 /* 卡片：全站统一容器，靠边框而非阴影分层 */
 .card {
   background: var(--c-surface);
   border: 1px solid var(--c-border);
-  border-radius: 14px;
-  box-shadow: 0 2px 10px -7px rgb(15 23 42 / 16%);
+  border-radius: var(--r-md);
 }
 
 .card-pad {
-  padding: var(--sp-5);
+  padding: var(--sp-4);
 }
 
 .card-head {
@@ -184,7 +170,7 @@ html.dark .skip-link {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: 19px var(--sp-5);
+  padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--c-border);
 }
 

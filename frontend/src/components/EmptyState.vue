@@ -37,7 +37,7 @@ withDefaults(defineProps<Props>(), { description: '', compact: false })
   align-items: center;
   justify-content: center;
   gap: var(--sp-2);
-  padding: var(--sp-10) var(--sp-5);
+  padding: var(--sp-8) var(--sp-4);
   text-align: center;
 }
 
@@ -48,12 +48,13 @@ withDefaults(defineProps<Props>(), { description: '', compact: false })
 .empty-icon {
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   margin-bottom: var(--sp-2);
-  border-radius: 14px;
-  background: var(--c-brand-soft);
-  color: var(--c-brand);
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--c-ink-3);
 }
 
 .compact .empty-icon {

@@ -20,7 +20,7 @@ interface Option {
 }
 
 const options: Option[] = [
-  { value: 'auto', label: '自动', hint: '跟随系统设置', icon: Monitor },
+  { value: 'auto', label: '自动', hint: '按当地时间自动切换', icon: Monitor },
   { value: 'light', label: '浅色', hint: '始终使用浅色主题', icon: Sunny },
   { value: 'dark', label: '深色', hint: '始终使用深色主题', icon: Moon },
 ]
@@ -40,7 +40,7 @@ function select(value: ThemeMode): void {
 <template>
   <el-dropdown trigger="click" placement="bottom-end" :hide-on-click="true">
     <button type="button" class="theme-btn" :aria-label="buttonLabel" :title="buttonLabel">
-      <el-icon :size="18">
+      <el-icon :size="17">
         <component :is="current.icon" />
       </el-icon>
     </button>
@@ -79,9 +79,9 @@ function select(value: ThemeMode): void {
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-md);
-  background: var(--c-surface);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
   color: var(--c-ink-2);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
@@ -108,8 +108,8 @@ function select(value: ThemeMode): void {
 .opt {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  min-width: 190px;
+  gap: var(--sp-2);
+  min-width: 164px;
   padding-block: var(--sp-1);
 }
 
@@ -137,16 +137,16 @@ function select(value: ThemeMode): void {
 .opt-check {
   margin-left: auto;
   flex: none;
-  color: var(--c-brand);
+  color: var(--c-ink);
 }
 
 /* 当前项加粗标签，不只用勾选图标传达选中状态 */
 :deep(.el-dropdown-menu__item.is-current) .opt-label {
   font-weight: 600;
-  color: var(--c-brand);
+  color: var(--c-ink);
 }
 
 :deep(.el-dropdown-menu__item.is-current) .opt-icon {
-  color: var(--c-brand);
+  color: var(--c-ink);
 }
 </style>

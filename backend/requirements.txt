@@ -8,4 +8,7 @@ cryptography>=41.0
 httpx>=0.25
 tzdata>=2024.1
 playwright>=1.40
+# B 站扫码登录：纯 Python 生成 PNG，无需 Pillow 或浏览器
+qrcode>=8.2,<9
+pypng==0.20220715.0
 # 已移除 Web 上传安装插件的能力，不再需要 multipart 解析

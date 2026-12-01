@@ -17,6 +17,11 @@ from app.plugins.base import BasePlugin
 BUNDLED_PLUGINS = Path(__file__).resolve().parents[1] / "data" / "plugins"
 
 
+def test_bundled_platform_set():
+    """发布包只包含当前支持的内置平台。"""
+    assert {p.name for p in BUNDLED_PLUGINS.iterdir() if p.is_dir() and not p.name.startswith((".", "__"))} == {"douyin", "bilibili"}
+
+
 def _load_plugin(dirname: str) -> BasePlugin:
     """按注册表同样的规则加载一个随附插件目录（不写入临时数据目录）。"""
     path = BUNDLED_PLUGINS / dirname

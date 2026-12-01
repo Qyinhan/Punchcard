@@ -29,7 +29,7 @@ defineProps<Props>()
 .page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
 }
@@ -39,15 +39,15 @@ defineProps<Props>()
 }
 
 .page-header-title {
-  font-size: 26px;
-  font-weight: 700;
+  font-size: var(--fs-2xl);
+  font-weight: 650;
   letter-spacing: -0.02em;
   /* 避免标题末行只剩一两个字 */
   text-wrap: balance;
 }
 
 .page-header-desc {
-  margin-top: 6px;
+  margin-top: var(--sp-1);
   max-width: 60ch;
   font-size: var(--fs-sm);
   color: var(--c-ink-3);
@@ -60,13 +60,17 @@ defineProps<Props>()
   gap: var(--sp-2);
 }
 
+.page-header-actions :deep(.el-button) {
+  margin-left: 0;
+}
+
 @media (max-width: 640px) {
   .page-header-actions {
     width: 100%;
   }
 
   .page-header-actions :deep(.el-button) {
-    flex: 1;
+    flex: 0 1 auto;
   }
 }
 </style>

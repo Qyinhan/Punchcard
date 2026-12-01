@@ -4,11 +4,11 @@ import random
 
 from app.plugins.base import BasePlugin, CheckinResult, FieldSpec
 
-from . import browser
+from . import browser, im
 
 
 class DouyinPlugin(BasePlugin):
-    """抖音续火花签到插件（扫码登录会话 + 无头浏览器发消息）。"""
+    """抖音续火花签到插件（扫码登录 + HTTP 私信接口）。"""
 
     platform = "douyin"
     name = "抖音"
@@ -22,6 +22,7 @@ class DouyinPlugin(BasePlugin):
     login_supported = True
     login_mode = "qr"
     friends_supported = True
+    friends_use_ids = True
     default_schedule_time = "10:00"
 
     @staticmethod
@@ -52,8 +53,8 @@ class DouyinPlugin(BasePlugin):
         extra = dict(extra)
         base_time = schedule_time or self.default_schedule_time
         try:
-            jitter = int(extra.get("random_offset") or 10)
-        except (ValueError, TypeError):
+            jitter = int(extra.get("random_offset", 10))
+        except (ValueError, TypeError, OverflowError):
             jitter = 10
         jitter = max(0, min(jitter, 30))  # 浮动范围限制在 0~30 分钟，默认 10
         extra["random_offset"] = jitter
@@ -71,51 +72,23 @@ class DouyinPlugin(BasePlugin):
 
         return LoginSession(account_id)
 
-    def list_friends(self, credentials: dict) -> list[str]:
-        """滚动会话列表收集好友昵称。
-
-        Args:
-            credentials: 凭证 dict，含登录保存的 cookies。
-
-        Returns:
-            好友昵称列表。
-
-        Raises:
-            ValueError: 缺少 Cookie 时抛出。
-        """
+    def list_friends(self, credentials: dict) -> list[dict]:
+        """同步私聊用户 UID、昵称和可选头像/抖音号。"""
         cookies = self._cookies(credentials)
         if not cookies:
             raise ValueError("缺少 Cookie，请先完成登录")
-        return browser.list_friends(cookies)
+        return im.list_friends(cookies)
 
     def checkin(self, credentials: dict, extra: dict) -> CheckinResult:
-        """向目标好友发送固定续火花消息。
-
-        Args:
-            credentials: 凭证 dict，含登录保存的 cookies。
-            extra: 配置 dict，含 targets（目标好友昵称列表）。
-
-        Returns:
-            发送结果；缺少 Cookie / 未选择目标时返回失败结果。
-        """
         cookies = self._cookies(credentials)
         if not cookies:
-            return CheckinResult(success=False, message="缺少 Cookie，请先在账户中完成扫码登录")
-
-        targets = extra.get("targets") or []
-        if isinstance(targets, str):
-            targets = [t.strip() for t in targets.replace("\n", ",").split(",") if t.strip()]
-        elif isinstance(targets, list):
-            targets = [t.strip() for t in targets if isinstance(t, str) and t.strip()]
-        else:
-            return CheckinResult(success=False, message="目标好友配置格式不正确")
-        # 昵称重复会造成同日重复发送；顺序去重并限制单次执行规模。
-        targets = list(dict.fromkeys(targets))[:200]
-        if not targets:
-            return CheckinResult(success=False, message="未选择目标好友，请同步好友列表并勾选")
-
-        message = "[续火花]"  # 固定发送续火花表情
-        return browser.send_messages(cookies, targets, message)
+            return CheckinResult(False, "缺少 Cookie，请先扫码登录", retryable=False)
+        targets = extra.get("targets")
+        if targets and extra.get("targets_kind") != "id":
+            return CheckinResult(False, "旧昵称目标需重新同步好友并选择用户", retryable=False)
+        if not isinstance(targets, list) or not targets or not all(im.valid_uid(t) for t in targets):
+            return CheckinResult(False, "未选择有效目标用户，请同步好友并勾选", retryable=False)
+        return im.send_messages(cookies, targets)
 
     @staticmethod
     def _cookies(credentials: dict) -> list:
@@ -132,15 +105,18 @@ class DouyinPlugin(BasePlugin):
         raw = credentials.get("cookies")
         if not raw:
             return []
-        raw = str(raw).strip()
-        # 格式 1：JSON 数组
+        if isinstance(raw, list):
+            return browser.validate_cookie_list(raw)
+        if not isinstance(raw, str):
+            return []
+        raw = raw.strip()
+        # 格式 1：JSON 数组，解析失败不作为头字符串再次解释。
         if raw.startswith("["):
             try:
                 data = json.loads(raw)
-                if isinstance(data, list):
-                    return [c for c in data if isinstance(c, dict) and c.get("name")]
+                return browser.validate_cookie_list(data) if isinstance(data, list) else []
             except (ValueError, TypeError):
-                pass
+                return []
         # 格式 2：Cookie 头字符串（如从浏览器开发者工具复制的 Cookie 行）
         out = []
         for part in raw.split(";"):

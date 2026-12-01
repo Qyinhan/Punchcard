@@ -3,9 +3,11 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 
+import AccountProfile from '../components/AccountProfile.vue'
 import ConfigFieldInput from '../components/ConfigFieldInput.vue'
 import EmptyState from '../components/EmptyState.vue'
 import PageHeader from '../components/PageHeader.vue'
+import PlatformAvatar from '../components/PlatformAvatar.vue'
 import PlatformBadge from '../components/PlatformBadge.vue'
 import StatusTag from '../components/StatusTag.vue'
 import QrLoginPanel from '../components/login/QrLoginPanel.vue'
@@ -22,8 +24,9 @@ import { getPlugins } from '../api/plugins'
 import { useLoginSession } from '../composables/useLoginSession'
 import { errorMessage } from '../utils/confirm'
 import { fmtDateTime } from '../utils/format'
+import { friendIdentity, friendOptionLabel, normalizeFriendList, restoreFriendTargets, retainFriendTargets, selectableFriends } from '../utils/friends'
 import { waitForJob } from '../utils/jobs'
-import type { Account, AccountCreatePayload, AccountUpdatePayload, CheckinJobResult, Plugin } from '../types'
+import type { Account, AccountCreatePayload, AccountUpdatePayload, CheckinJobResult, LoginMode, Plugin, SyncFriendsResult } from '../types'
 
 const accounts = ref<Account[]>([])
 const plugins = ref<Plugin[]>([])
@@ -54,11 +57,14 @@ const replaceCredentials = ref(false)
 // ---------------- 目标好友（原「任务设置」页的功能，统一收进账户编辑） ----------------
 
 /** 好友列表（来自上次同步），作为可选项。 */
-const friendOptions = ref<string[]>([])
+const friendList = ref(normalizeFriendList(undefined))
 /** 已勾选的目标好友；点「保存目标」才写回后端。 */
 const friendTargets = ref<string[]>([])
 const syncing = ref(false)
+const savingTargets = ref(false)
 const syncHint = ref('')
+const legacyFriendTargets = ref(false)
+const missingFriendTargets = ref(false)
 
 interface AccountForm {
   platform: string
@@ -110,6 +116,22 @@ const isDirty = computed(() => {
 
 /** 当前所选平台的插件定义；凭证字段完全由它驱动。 */
 const currentPlugin = computed(() => plugins.value.find((p) => p.platform === form.platform) ?? null)
+const friendsUseIds = computed(() => currentPlugin.value?.friends_use_ids === true)
+const friendOptions = computed(() => selectableFriends(friendList.value, friendsUseIds.value))
+const legacyFriendList = computed(() => friendsUseIds.value && friendList.value.kind === 'legacy')
+const loginModes = computed<LoginMode[]>(() => {
+  const plugin = currentPlugin.value
+  if (!plugin?.login_supported) return []
+  return (plugin.login_modes ?? [plugin.login_mode]).filter((mode) => mode !== '')
+})
+const selectedLoginMode = ref<LoginMode>('')
+const switchingLoginMode = ref(false)
+const resetLoginMode = (): void => {
+  const defaultMode = currentPlugin.value?.login_mode ?? ''
+  selectedLoginMode.value = loginModes.value.includes(defaultMode)
+    ? defaultMode
+    : loginModes.value[0] ?? ''
+}
 /** 只允许选择插件可执行的平台（缺失/加载失败/停用的平台后端都会拒绝）。 */
 const selectablePlugins = computed(() => plugins.value.filter((p) => p.enabled && p.state === 'ok'))
 const editingAccount = computed(() => accounts.value.find((a) => a.id === editingId.value) ?? null)
@@ -201,10 +223,37 @@ const {
   resetLoginOps,
 } = useLoginSession({
   getAccountId: () => ensureSavedAccount(),
+  onMode: (mode) => {
+    if (loginModes.value.includes(mode)) selectedLoginMode.value = mode
+  },
   onSuccess: () => {
+    // 新交互登录已保存凭证，清除表单中可能残留的旧手工凭证。
+    const previous = JSON.parse(formSnapshot.value || '{}') as Partial<AccountForm>
+    for (const field of currentPlugin.value?.credential_fields ?? []) {
+      if (field.sensitive || field.type === 'password') {
+        delete form.credentials[field.key]
+        if (previous.credentials) delete previous.credentials[field.key]
+      }
+    }
+    formSnapshot.value = JSON.stringify(previous)
+    replaceCredentials.value = false
     void load()
   },
 })
+
+/** 切换方式先取消旧代登录，防止迟到的 Cookie 覆盖新会话。 */
+const selectLoginMode = async (mode: unknown): Promise<void> => {
+  if (mode !== 'qr' && mode !== 'geetest_sms') return
+  if (switchingLoginMode.value || selectedLoginMode.value === mode) return
+  if (!loginModes.value.includes(mode)) return
+  switchingLoginMode.value = true
+  selectedLoginMode.value = mode
+  try {
+    await doLoginCancel()
+  } finally {
+    switchingLoginMode.value = false
+  }
+}
 
 /** 登录前确保账户已落库（登录会话绑定账户 id）。 */
 const ensureSavedAccount = async (): Promise<number | null> => {
@@ -223,8 +272,10 @@ const resetForm = (): void => {
   form.config = {}
   formError.value = ''
   replaceCredentials.value = false
-  friendOptions.value = []
+  friendList.value = normalizeFriendList(undefined)
   friendTargets.value = []
+  legacyFriendTargets.value = false
+  missingFriendTargets.value = false
   syncHint.value = ''
 }
 
@@ -243,15 +294,18 @@ const openEdit = (account: Account): void => {
   resetLoginOps()
   resetForm()
   form.platform = account.platform
+  resetLoginMode()
   form.name = account.name
   form.schedule_time = account.schedule_time
   // 只回填非敏感凭证（后端不会返回敏感字段值）；敏感字段留空表示不修改
   form.credentials = { ...account.credentials }
   form.config = configFromAccount(currentPlugin.value, account)
   const extra = account.extra_config ?? {}
-  friendOptions.value = [...(extra.friends ?? [])]
-  // 目标好友可能已被删除，过滤掉不存在的项
-  friendTargets.value = (extra.targets ?? []).filter((name) => friendOptions.value.includes(name))
+  friendList.value = normalizeFriendList(extra.friends)
+  const restored = restoreFriendTargets(friendList.value, extra.targets, friendsUseIds.value, extra.targets_kind)
+  friendTargets.value = restored.selected
+  legacyFriendTargets.value = restored.legacy
+  missingFriendTargets.value = restored.missing
   snapshotForm()
   dialogVisible.value = true
 }
@@ -335,6 +389,7 @@ const requestClose = async (): Promise<void> => {
 const applyPlatformDefaults = (): void => {
   form.credentials = {}
   const plugin = currentPlugin.value
+  resetLoginMode()
   if (plugin) form.schedule_time = plugin.default_schedule_time
   form.config = configDefaults(plugin)
 }
@@ -447,15 +502,19 @@ const syncFriends = async (): Promise<void> => {
   try {
     const { job_id } = await startSyncFriends(accountId)
     syncHint.value = '正在读取好友列表，请稍候…'
-    const job = await waitForJob<{ friends: string[] }>(job_id)
+    const job = await waitForJob<SyncFriendsResult>(job_id, { timeoutMs: 6 * 60 * 1000 })
     const friends = job.result?.friends ?? []
-    friendOptions.value = friends
-    // 目标好友可能已被删除，过滤掉不存在的项
-    friendTargets.value = friendTargets.value.filter((name) => friends.includes(name))
+    // 切换账户后，不把旧任务结果覆盖到新账户编辑窗口。
+    if (editingId.value !== accountId || !dialogVisible.value) return
+    const latest = normalizeFriendList(friends)
+    const retained = retainFriendTargets(friendList.value, latest, friendTargets.value, friendsUseIds.value)
+    missingFriendTargets.value ||= retained.length !== friendTargets.value.length
+    friendList.value = latest
+    friendTargets.value = retained
     const account = editingAccount.value
     if (account) account.extra_config = { ...(account.extra_config ?? {}), friends }
     syncHint.value =
-      friends.length > 0 ? `已同步 ${friends.length} 个好友` : '未获取到好友，请确认账户是否已完成登录'
+      friendOptions.value.length > 0 ? `已同步 ${friendOptions.value.length} 个好友` : '未获取到可选好友，请确认账户是否已完成登录'
   } catch (error) {
     syncHint.value = ''
     ElMessage.error(errorMessage(error, '同步好友失败'))
@@ -467,14 +526,20 @@ const syncFriends = async (): Promise<void> => {
 /** 保存目标好友（只提交 extra_config，不影响凭证）。 */
 const saveTargets = async (): Promise<void> => {
   const accountId = editingId.value
-  if (accountId === null) return
+  if (accountId === null || savingTargets.value || syncing.value) return
   const targets = [...friendTargets.value]
+  savingTargets.value = true
   try {
+    // 仅更新目标好友，避免旧页面快照覆盖调度器或同步任务刚写入的其他配置。
     const updated = await updateAccount(accountId, {
-      extra_config: { ...(editingAccount.value?.extra_config ?? {}), targets },
+      extra_config: { targets },
     })
     const current = accounts.value.find((item) => item.id === accountId)
     if (current) current.extra_config = updated.extra_config
+    if (editingId.value === accountId && dialogVisible.value) {
+      legacyFriendTargets.value = false
+      missingFriendTargets.value = false
+    }
     ElMessage.success(
       targets.length > 0
         ? `目标好友已保存（${targets.length} 个）`
@@ -482,6 +547,8 @@ const saveTargets = async (): Promise<void> => {
     )
   } catch (error) {
     ElMessage.error(errorMessage(error, '保存目标好友失败'))
+  } finally {
+    savingTargets.value = false
   }
 }
 
@@ -504,10 +571,10 @@ const checkin = async (account: Account): Promise<void> => {
     // 签到可能包含浏览器自动化：后端立即返回 job_id，这里轮询真实结果，
     // 不把「请求已发出」当成「签到成功」。
     const { job_id } = await triggerCheckin(account.id)
-    const job = await waitForJob<CheckinJobResult>(job_id)
+    const job = await waitForJob<CheckinJobResult>(job_id, { timeoutMs: 6 * 60 * 1000 })
     const result = job.result
     if (result?.status === 'success') {
-      ElMessage.success(`「${account.name}」签到成功`)
+      ElMessage.success(`「${account.name}」${result.message || '执行完成'}`)
     } else if (result?.status === 'partial') {
       ElMessage.warning(`「${account.name}」部分完成：${result.message}，请查看执行记录`)
     } else if (result?.status === 'unknown') {
@@ -577,111 +644,129 @@ onMounted(load)
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <section class="card" aria-labelledby="account-list-title">
+    <section class="card accounts-panel" aria-labelledby="account-list-title">
       <div class="card-head">
-        <h2 id="account-list-title" class="card-title">全部账户</h2>
-        <span class="card-sub">{{ accounts.length }} 个 · 启用 {{ accounts.filter((a) => a.enabled).length }} 个</span>
+        <div class="list-heading">
+          <h2 id="account-list-title" class="card-title">全部账户</h2>
+          <span class="list-count">{{ accounts.length }} 个</span>
+        </div>
+        <span class="card-sub">
+          <span class="dot" :class="{ ok: accounts.some((a) => a.enabled) }" aria-hidden="true"></span>
+          已启用 {{ accounts.filter((a) => a.enabled).length }} 个
+        </span>
       </div>
 
       <div v-if="loading" class="loading-block" role="status">正在加载账户…</div>
 
-      <ul v-else-if="accounts.length" class="rows">
-        <li v-for="account in accounts" :key="account.id" class="row" :class="{ off: !account.enabled }">
-          <div class="row-main">
-            <PlatformBadge :platform="account.platform" :plugins="plugins" :show-name="false" />
-            <div class="row-identity">
-              <span class="row-name">{{ account.name }}</span>
-              <span class="row-sub">
-                {{ account.platform_name || account.platform }}
-                <StatusTag
-                  v-if="account.plugin_state === 'missing'"
-                  status="idle"
-                  label="插件缺失"
-                  :dot="false"
-                />
-                <StatusTag
-                  v-else-if="account.plugin_state === 'error'"
-                  status="failed"
-                  label="插件加载失败"
-                  :dot="false"
-                />
-                <StatusTag
-                  v-else-if="account.plugin_state === 'disabled'"
-                  status="disabled"
-                  label="平台已停用"
-                  :dot="false"
-                />
-                <StatusTag
-                  v-if="!account.enabled"
-                  status="disabled"
-                  label="账户已停用"
-                  :dot="false"
-                />
-              </span>
-            </div>
+      <template v-else-if="accounts.length">
+        <div class="list-columns" aria-hidden="true">
+          <span>账户 / 平台</span>
+          <div class="column-facts">
+            <span>签到时间</span>
+            <span>最近执行</span>
+            <span>凭证</span>
           </div>
-
-          <dl class="row-facts">
-            <div class="fact">
-              <dt>签到时间</dt>
-              <dd class="mono">
-                {{ account.schedule_time }}
-                <span
-                  v-if="account.extra_config?.next_schedule_time"
-                  class="fact-extra"
-                  :title="`下次预计 ${account.extra_config.next_schedule_time}（±${account.extra_config.random_offset ?? 10} 分钟随机浮动）`"
-                >
-                  下次 {{ account.extra_config.next_schedule_time }}
+          <span>启用</span>
+          <span class="column-ops">操作</span>
+        </div>
+        <ul class="rows">
+          <li v-for="account in accounts" :key="account.id" class="row" :class="{ off: !account.enabled }">
+            <div class="row-main">
+              <PlatformBadge :platform="account.platform" :plugins="plugins" :show-name="false" />
+              <div class="row-identity">
+                <span class="row-name">{{ account.name }}</span>
+                <span class="row-sub">
+                  {{ account.platform_name || account.platform }}
+                  <StatusTag
+                    v-if="account.plugin_state === 'missing'"
+                    status="idle"
+                    label="插件缺失"
+                    :dot="false"
+                  />
+                  <StatusTag
+                    v-else-if="account.plugin_state === 'error'"
+                    status="failed"
+                    label="插件加载失败"
+                    :dot="false"
+                  />
+                  <StatusTag
+                    v-else-if="account.plugin_state === 'disabled'"
+                    status="disabled"
+                    label="平台已停用"
+                    :dot="false"
+                  />
+                  <StatusTag
+                    v-if="!account.enabled"
+                    status="disabled"
+                    label="账户已停用"
+                    :dot="false"
+                  />
                 </span>
-              </dd>
+              </div>
             </div>
-            <div class="fact">
-              <dt>最近执行</dt>
-              <dd class="mono" :class="{ muted: !account.last_checkin_at }">
-                {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未' }}
-              </dd>
+
+            <dl class="row-facts">
+              <div class="fact">
+                <dt>签到时间</dt>
+                <dd class="mono">
+                  {{ account.schedule_time }}
+                  <span
+                    v-if="account.extra_config?.next_schedule_time"
+                    class="fact-extra"
+                    :title="`下次预计 ${account.extra_config.next_schedule_time}（±${account.extra_config.random_offset ?? 10} 分钟随机浮动）`"
+                  >
+                    下次 {{ account.extra_config.next_schedule_time }}
+                  </span>
+                </dd>
+              </div>
+              <div class="fact">
+                <dt>最近执行</dt>
+                <dd class="mono" :class="{ muted: !account.last_checkin_at }">
+                  {{ account.last_checkin_at ? fmtDateTime(account.last_checkin_at) : '从未' }}
+                </dd>
+              </div>
+              <div class="fact">
+                <dt>凭证</dt>
+                <dd
+                  :class="{
+                    muted: !account.has_credentials,
+                    'fact-bad': !account.credentials_decryptable,
+                  }"
+                >
+                  {{ credentialSummary(account) }}
+                </dd>
+              </div>
+            </dl>
+
+            <div class="row-enabled">
+              <span class="enabled-label" aria-hidden="true">启用</span>
+              <el-switch
+                :model-value="account.enabled"
+                :aria-label="`启用 ${account.name}`"
+                @update:model-value="(v: boolean | string | number) => toggleEnabled(account, Boolean(v))"
+              />
             </div>
-            <div class="fact">
-              <dt>凭证</dt>
-              <dd
-                :class="{
-                  muted: !account.has_credentials,
-                  'fact-bad': !account.credentials_decryptable,
-                }"
+
+            <div class="row-ops">
+              <el-button
+                size="small"
+                :loading="checkingId === account.id"
+                :disabled="
+                  !account.enabled ||
+                  account.plugin_state !== 'ok' ||
+                  (checkingId !== null && checkingId !== account.id)
+                "
+                :title="blockedReason(account) || undefined"
+                @click="checkin(account)"
               >
-                {{ credentialSummary(account) }}
-              </dd>
+                签到
+              </el-button>
+              <el-button size="small" @click="openEdit(account)">编辑</el-button>
+              <el-button size="small" type="danger" text @click="remove(account)">删除</el-button>
             </div>
-          </dl>
-
-          <div class="row-enabled">
-            <el-switch
-              :model-value="account.enabled"
-              :aria-label="`启用 ${account.name}`"
-              @update:model-value="(v: boolean | string | number) => toggleEnabled(account, Boolean(v))"
-            />
-          </div>
-
-          <div class="row-ops">
-            <el-button
-              size="small"
-              type="primary"
-              :loading="checkingId === account.id"
-              :disabled="
-                !account.enabled ||
-                account.plugin_state !== 'ok' ||
-                (checkingId !== null && checkingId !== account.id)
-              "
-              :title="blockedReason(account) || undefined"
-              @click="checkin(account)"
-            >
-              签到
-            </el-button>
-            <el-button size="small" @click="openEdit(account)">编辑</el-button>
-            <el-button size="small" type="danger" plain @click="remove(account)">删除</el-button>
-          </div>
-        </li>
-      </ul>
+          </li>
+        </ul>
+      </template>
 
       <EmptyState
         v-else
@@ -697,7 +782,8 @@ onMounted(load)
     <el-dialog
       v-model="dialogVisible"
       :title="editingId ? '编辑账户' : '新增账户'"
-      width="600px"
+      width="640px"
+      class="account-editor"
       align-center
       destroy-on-close
       :close-on-click-modal="false"
@@ -719,6 +805,11 @@ onMounted(load)
           <p>
             平台已停用，任务不会执行。可在「平台」页启用。
           </p>
+        </div>
+
+        <div class="form-section form-section-first">
+          <h3 class="form-section-title">基本信息</h3>
+          <p class="form-section-note">选择平台并设置每日执行时间。</p>
         </div>
 
         <div class="form-row">
@@ -745,7 +836,7 @@ onMounted(load)
               :disabled="platformLocked"
               placeholder="选择时间…"
               aria-label="每日签到时间"
-              style="width: 140px"
+              class="schedule-field"
             />
           </el-form-item>
         </div>
@@ -756,7 +847,7 @@ onMounted(load)
 
         <template v-if="currentPlugin">
           <div class="form-section">
-            <span class="form-section-title">凭证</span>
+            <h3 class="form-section-title">凭证</h3>
             <p v-if="editingId" class="form-section-note">
               已保存的凭证不会显示。留空表示不修改，填写则覆盖对应字段。
             </p>
@@ -816,10 +907,61 @@ onMounted(load)
             <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
           </el-form-item>
 
+          <div class="form-section">
+            <h3 class="form-section-title">登录</h3>
+            <p class="form-section-note">
+              {{
+                platformLocked
+                  ? '平台不可用，请修复后重试。'
+                  : currentPlugin.login_supported
+                    ? '登录后自动保存凭证；新账户将先创建。'
+                    : '请手动填写平台凭证。'
+              }}
+            </p>
+          </div>
+
+          <div v-if="loginModes.length && !platformLocked && currentPlugin.state === 'ok'" class="login-panel">
+            <el-radio-group
+              v-if="loginModes.length > 1"
+              :model-value="selectedLoginMode"
+              :disabled="switchingLoginMode"
+              class="login-mode-selector"
+              aria-label="登录方式"
+              @change="selectLoginMode"
+            >
+              <el-radio-button v-for="mode in loginModes" :key="mode" :value="mode">
+                {{ mode === 'qr' ? '扫码登录' : '短信验证码' }}
+              </el-radio-button>
+            </el-radio-group>
+            <QrLoginPanel
+              v-if="selectedLoginMode === 'qr' && !switchingLoginMode"
+              v-model:sms-code="smsCode"
+              :stage="loginStage"
+              :busy="loginBusy"
+              :hint="loginHint"
+              :qr-image="qrImage"
+              @refresh="doQrLogin"
+              @cancel="doLoginCancel()"
+              @submit-code="doLoginCode"
+            />
+            <SmsLoginPanel
+              v-else-if="selectedLoginMode === 'geetest_sms' && !switchingLoginMode"
+              v-model:sms-code="smsCode"
+              :stage="loginStage"
+              :busy="loginBusy"
+              :hint="loginHint"
+              :geetest-params="geetestParams"
+              :register-container="registerGeetestContainer"
+              @send="doSmsLoginStart(form.credentials.phone ?? '')"
+              @cancel="doLoginCancel()"
+              @submit-code="doLoginCode"
+            />
+          </div>
+
           <!-- 平台配置：控件完全由插件 config_fields 声明驱动 -->
           <template v-if="currentPlugin.config_fields.length">
             <div class="form-section">
-              <span class="form-section-title">平台配置</span>
+              <h3 class="form-section-title">平台配置</h3>
               <p class="form-section-note">
                 由平台提供。Cookie、令牌等敏感信息请填写在「凭证」。
               </p>
@@ -841,57 +983,31 @@ onMounted(load)
             </el-form-item>
           </template>
 
-          <div class="form-section">
-            <span class="form-section-title">登录</span>
-            <p class="form-section-note">
-              {{
-                platformLocked
-                  ? '平台不可用，请修复后重试。'
-                  : currentPlugin.login_supported
-                    ? '登录后自动保存凭证；新账户将先创建。'
-                    : '请手动填写平台凭证。'
-              }}
-            </p>
-          </div>
-
-          <div v-if="currentPlugin.login_supported && !platformLocked" class="login-panel">
-            <QrLoginPanel
-              v-if="currentPlugin.login_mode === 'qr'"
-              v-model:sms-code="smsCode"
-              :stage="loginStage"
-              :busy="loginBusy"
-              :hint="loginHint"
-              :qr-image="qrImage"
-              @refresh="doQrLogin"
-              @cancel="doLoginCancel()"
-              @submit-code="doLoginCode"
-            />
-            <SmsLoginPanel
-              v-else-if="currentPlugin.login_mode === 'geetest_sms'"
-              v-model:sms-code="smsCode"
-              :stage="loginStage"
-              :busy="loginBusy"
-              :hint="loginHint"
-              :geetest-params="geetestParams"
-              :register-container="registerGeetestContainer"
-              @send="doSmsLoginStart(form.credentials.phone ?? '')"
-              @cancel="doLoginCancel()"
-              @submit-code="doLoginCode"
-            />
-          </div>
+          <AccountProfile
+            v-if="dialogVisible && editingId && (currentPlugin.profile_supported || currentPlugin.following_supported)"
+            :key="editingId"
+            :account-id="editingId"
+            :profile-supported="currentPlugin.profile_supported"
+            :following-supported="currentPlugin.following_supported"
+            :disabled="platformLocked || !currentPlugin.enabled || currentPlugin.state !== 'ok' || !editingAccount?.has_credentials || !editingAccount?.credentials_decryptable || loginBusy || saving"
+            :target-strategy="form.config.target_strategy"
+            :target-uids="form.config.target_uids"
+            :coin-count="form.config.coin_count"
+            @update:target-uids="form.config.target_uids = $event"
+          />
 
           <!-- 目标好友（原「任务设置」页）：同步 → 勾选 → 保存，全部在这一处完成 -->
           <template v-if="editingId && currentPlugin.friends_supported && !platformLocked">
             <div class="form-section">
-              <span class="form-section-title">目标好友</span>
+              <h3 class="form-section-title">目标好友</h3>
               <p class="form-section-note">
-                同步并选择目标好友。未选择时不会发送消息。
+                同步、选择并保存目标好友。已保存的目标为空时不会发送消息。
               </p>
             </div>
 
             <div class="friends-panel">
               <div class="friends-actions">
-                <el-button size="small" :loading="syncing" @click="syncFriends">
+                <el-button size="small" :loading="syncing" :disabled="savingTargets" @click="syncFriends">
                   {{ friendOptions.length ? '重新同步好友' : '同步好友列表' }}
                 </el-button>
                 <span class="friends-count">
@@ -903,25 +1019,51 @@ onMounted(load)
                 </span>
               </div>
 
+              <p v-if="legacyFriendList" class="friends-warning" role="alert">
+                旧好友列表仅包含昵称，请先重新同步。
+              </p>
+              <p v-if="legacyFriendTargets" class="friends-warning" role="alert">
+                已保存的旧昵称目标不能自动转换为好友 ID，请重新选择并保存目标好友。
+              </p>
+              <p v-else-if="missingFriendTargets" class="friends-warning" role="alert">
+                原有目标中有好友不在当前列表，请确认后重新保存目标好友。
+              </p>
+
               <el-select
                 v-model="friendTargets"
                 multiple
                 filterable
                 collapse-tags
                 collapse-tags-tooltip
+                fit-input-width
                 class="friends-select"
+                popper-class="friend-select-dropdown"
                 aria-label="目标好友"
-                :disabled="!friendOptions.length"
+                :disabled="!friendOptions.length || syncing || savingTargets"
                 :placeholder="friendOptions.length ? '选择要签到的好友' : '请先同步好友列表'"
               >
-                <el-option v-for="name in friendOptions" :key="name" :label="name" :value="name" />
+                <el-option
+                  v-for="friend in friendOptions"
+                  :key="friend.id"
+                  :label="friendOptionLabel(friend, friendList.kind)"
+                  :value="friend.id"
+                >
+                  <span class="friend-option">
+                    <PlatformAvatar :url="friend.avatar" :name="friend.name" class="friend-avatar" />
+                    <span class="friend-label">
+                      {{ friend.name }}
+                      <small v-if="friendList.kind === 'id'">{{ friendIdentity(friend) }}</small>
+                    </span>
+                  </span>
+                </el-option>
               </el-select>
 
               <div class="friends-actions">
                 <el-button
                   size="small"
                   type="primary"
-                  :disabled="!friendOptions.length"
+                  :loading="savingTargets"
+                  :disabled="syncing"
                   @click="saveTargets"
                 >
                   保存目标好友
@@ -945,8 +1087,13 @@ onMounted(load)
       </el-form>
 
       <template #footer>
-        <el-button @click="requestClose()">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitAccount(true)">保存</el-button>
+        <div class="editor-footer">
+          <span v-if="isDirty" class="footer-note" role="status"><span class="dot warn"></span> 未保存的修改</span>
+          <div class="editor-actions">
+            <el-button @click="requestClose()">取消</el-button>
+            <el-button type="primary" :loading="saving" @click="submitAccount(true)">保存</el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -960,8 +1107,7 @@ onMounted(load)
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--c-bad-border);
-  border-left: 3px solid var(--c-bad);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-bad-soft);
   color: var(--c-bad);
   font-size: var(--fs-sm);
@@ -974,19 +1120,46 @@ onMounted(load)
   color: var(--c-ink-3);
 }
 
-/* ---------- 账户行 ---------- */
+/* 列表在宽屏采用统一列头；按面板实际宽度而非窗口宽度切换行布局。 */
+.accounts-panel {
+  container-type: inline-size;
+}
+
+.list-heading,
+.accounts-panel .card-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.list-count {
+  color: var(--c-ink-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  background: var(--c-surface-3);
+  border-radius: var(--r-sm);
+  padding: 2px var(--sp-2);
+}
 
 .rows {
   display: flex;
   flex-direction: column;
 }
 
+.list-columns {
+  display: none;
+}
+
 .row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) minmax(0, 2.2fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'main enabled'
+    'facts facts'
+    'ops ops';
   align-items: center;
-  gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-5);
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   border-top: 1px solid var(--c-border);
   transition: background var(--dur-fast) var(--ease-out);
 }
@@ -995,13 +1168,16 @@ onMounted(load)
   border-top: 0;
 }
 
-.row.off .row-identity {
-  opacity: 0.62;
+.row:hover {
+  background: var(--c-surface-2);
 }
 
-.row:hover { background: var(--c-surface-2); }
+.row.off .row-name {
+  color: var(--c-ink-3);
+}
 
 .row-main {
+  grid-area: main;
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -1011,16 +1187,15 @@ onMounted(load)
 .row-identity {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .row-name {
   font-size: var(--fs-base);
-  font-weight: 650;
+  font-weight: 600;
   color: var(--c-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .row-sub {
@@ -1032,16 +1207,25 @@ onMounted(load)
   color: var(--c-ink-3);
 }
 
-.row-facts {
+.row-facts,
+.column-facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 1fr);
   gap: var(--sp-3);
   margin: 0;
+}
+
+.row-facts {
+  grid-area: facts;
+  padding: var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
 }
 
 .fact dt {
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
+  margin-bottom: 2px;
 }
 
 .fact dd {
@@ -1060,21 +1244,110 @@ onMounted(load)
 }
 
 .fact-extra {
-  margin-left: var(--sp-1);
-  padding: 0 4px;
-  border-radius: var(--r-xs);
-  background: var(--c-warn-soft);
-  color: var(--c-warn);
-  font-size: 11px;
+  display: block;
+  margin-top: 2px;
+  color: var(--c-ink-3);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
-.row-ops {
+.row-enabled {
+  grid-area: enabled;
   display: flex;
+  align-items: center;
+  justify-content: flex-start;
   gap: var(--sp-2);
 }
 
-/* ---------- 弹窗内部 ---------- */
+.enabled-label {
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+}
+
+.row-ops {
+  grid-area: ops;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.row-ops :deep(.el-button) {
+  flex: 1;
+}
+
+.row-ops :deep(.el-button + .el-button),
+.editor-actions :deep(.el-button + .el-button),
+.friends-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+@container (min-width: 850px) {
+  .list-columns,
+  .row {
+    display: grid;
+    grid-template-columns: minmax(135px, 1.05fr) minmax(0, 2.25fr) 44px auto;
+    grid-template-areas: 'main facts enabled ops';
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .list-columns {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--c-ink-3);
+    background: var(--c-surface-2);
+    border-bottom: 1px solid var(--c-border);
+    /* 与操作列按钮组保持一致宽度，避免表头和行不同宽。 */
+    grid-template-columns: minmax(135px, 1.05fr) minmax(0, 2.25fr) 44px 156px;
+  }
+
+  .row {
+    grid-template-columns: minmax(135px, 1.05fr) minmax(0, 2.25fr) 44px 156px;
+    min-height: 66px;
+  }
+
+  .column-ops {
+    text-align: right;
+  }
+
+  .row-facts {
+    padding: 0;
+    border: none;
+  }
+
+  /* 视觉上由统一列头承担标签，读屏仍按每行的 dt/dd 读取。 */
+  .fact dt,
+  .enabled-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .row-ops {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: var(--sp-1);
+  }
+
+  .row-ops :deep(.el-button) {
+    flex: none;
+    padding-inline: var(--sp-2);
+  }
+}
+
+@media (pointer: coarse) {
+  .row-enabled {
+    min-height: 44px;
+  }
+}
+
+/* ---------- 账户编辑器 ---------- */
 
 .form-row {
   display: flex;
@@ -1090,49 +1363,60 @@ onMounted(load)
   flex: none;
 }
 
+.schedule-field {
+  width: 140px;
+}
+
 .form-section {
-  margin: var(--sp-4) 0 var(--sp-3);
-  padding-top: var(--sp-3);
+  margin: var(--sp-5) 0 var(--sp-3);
+  padding-top: var(--sp-4);
   border-top: 1px solid var(--c-border);
 }
 
+.form-section-first {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .form-section-title {
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--c-ink);
 }
 
-.form-section-note {
-  margin-top: 2px;
-  font-size: var(--fs-xs);
-  color: var(--c-ink-3);
-  line-height: 1.5;
-}
-
+.form-section-note,
 .field-hint {
+  width: 100%;
   margin-top: var(--sp-1);
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
-  line-height: 1.5;
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
 }
 
 .form-error {
   margin-bottom: var(--sp-3);
   padding: var(--sp-3);
   border: 1px solid var(--c-bad-border);
-  border-left: 3px solid var(--c-bad);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-bad-soft);
   color: var(--c-bad);
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
 }
 
-.login-panel {
-  padding: var(--sp-3) var(--sp-4);
+.login-mode-selector {
+  margin-bottom: var(--sp-3);
+}
+
+.login-panel,
+.friends-panel {
+  padding: var(--sp-4);
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
-  background: var(--c-surface-2);
+  background: var(--c-surface);
 }
 
 .form-warn {
@@ -1142,24 +1426,39 @@ onMounted(load)
   margin-bottom: var(--sp-3);
   padding: var(--sp-3);
   border: 1px solid var(--c-warn-border);
-  border-left: 3px solid var(--c-warn);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-warn-soft);
   color: var(--c-ink-2);
   font-size: var(--fs-sm);
-  line-height: 1.6;
+  line-height: var(--lh-base);
 }
 
-/* ---------- 目标好友 ---------- */
+.editor-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.footer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--c-ink-3);
+}
+
+.editor-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--sp-2);
+}
 
 .friends-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-md);
-  background: var(--c-surface-2);
+  gap: var(--sp-3);
 }
 
 .friends-actions {
@@ -1169,7 +1468,8 @@ onMounted(load)
   gap: var(--sp-2);
 }
 
-.friends-count {
+.friends-count,
+.friends-hint {
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
 }
@@ -1178,55 +1478,70 @@ onMounted(load)
   width: 100%;
 }
 
-.friends-hint {
+.friends-warning {
+  color: var(--c-warn);
   font-size: var(--fs-xs);
-  color: var(--c-brand);
+  line-height: var(--lh-base);
 }
 
-/* ---------- 响应式：窄屏把每行折成卡片 ---------- */
+.friend-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
 
-@media (max-width: 1100px) {
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'main enabled'
-      'facts facts'
-      'ops ops';
-    gap: var(--sp-3);
-  }
+.friend-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: var(--fs-xs);
+}
 
-  .row-main {
-    grid-area: main;
-  }
+.friend-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-  .row-facts {
-    grid-area: facts;
-  }
+.friend-label small {
+  display: block;
+  color: var(--c-ink-3);
+  font-size: var(--fs-xs);
+}
 
-  .row-enabled {
-    grid-area: enabled;
-  }
-
-  .row-ops {
-    grid-area: ops;
-  }
-
-  .row-ops :deep(.el-button) {
-    flex: 1;
-  }
+:global(.friend-select-dropdown .el-select-dropdown__item) {
+  height: auto;
+  min-height: 40px;
+  padding-block: var(--sp-1);
+  line-height: var(--lh-base);
 }
 
 @media (max-width: 640px) {
-  .row {
-    padding: var(--sp-3) var(--sp-4);
-  }
-
   .row-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .row-facts .fact:last-child {
+    grid-column: 1 / -1;
+  }
+
   .form-row {
     flex-direction: column;
+    gap: 0;
+  }
+
+  .schedule-field {
+    width: 100%;
+  }
+
+  .login-panel,
+  .friends-panel {
+    padding: var(--sp-3);
+  }
+
+  .editor-actions {
+    flex: 1;
+    justify-content: flex-end;
   }
 }
 </style>

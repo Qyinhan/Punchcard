@@ -12,4 +12,9 @@ from app.core.config import settings
 
 if __name__ == "__main__":
     reload = os.environ.get("PUNCHCARD_RELOAD") == "1"
-    uvicorn.run("app.main:app", host=settings.host, port=settings.port, reload=reload)
+    # 保留 TCP 对端地址，由应用统一验证可信转发头，避免 Uvicorn 预先改写。
+    uvicorn.run(
+        "app.main:app", host=settings.host, port=settings.port, reload=reload,
+        workers=1, proxy_headers=False, limit_concurrency=96,
+        timeout_keep_alive=10,
+    )

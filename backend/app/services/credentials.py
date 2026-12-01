@@ -20,6 +20,16 @@ class CredentialsUnreadable(RuntimeError):
     """既有凭证密文无法用当前密钥解密（密钥变更或数据损坏）。"""
 
 
+class CredentialPreparationError(RuntimeError):
+    """插件准备/更新凭证失败；只传递安全文案与是否允许定时重试。"""
+
+    def __init__(self, message: str, *, retryable: bool = True, uncertain: bool = False):
+        super().__init__(message)
+        self.public_message = message
+        self.retryable = retryable
+        self.status = "unknown" if uncertain else "failed"
+
+
 def read_credentials(raw: str) -> tuple[dict, bool]:
     """解密凭证，返回 ``(内容, 是否可解密)``；失败时内容为空字典。
 

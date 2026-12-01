@@ -1,10 +1,17 @@
 """日志与概览统计：清空需要明确范围、指标口径准确。"""
 from app.core.database import session_scope
-from app.models import CheckinLog
+from app.models import CheckinLog, DailyRun
+from app.core.config import now
 
 
 def _add_log(account_id: int, name: str, status: str, source: str = "auto") -> None:
     with session_scope() as db:
+        if status in {"success", "partial", "unknown"}:
+            day = db.get(DailyRun, (account_id, now().date()))
+            if day is None:
+                db.add(DailyRun(account_id=account_id, run_date=now().date(), status=status))
+            elif day.status != "success":
+                day.status = status
         db.add(
             CheckinLog(
                 account_id=account_id,
@@ -26,6 +33,7 @@ def test_clear_logs_requires_explicit_scope(admin_client, account):
     response = admin_client.delete(f"/api/logs?account_id={account['id']}")
     assert response.status_code == 204
     assert admin_client.get("/api/logs").json()["total"] == 0
+    assert admin_client.get("/api/dashboard/stats").json()["today_completed_accounts"] == 1
 
     _add_log(account["id"], account["name"], "failed")
     assert admin_client.delete("/api/logs?all=true").status_code == 204
@@ -85,3 +93,24 @@ def test_dashboard_scheduler_status_is_real(admin_client):
     assert scheduler["running"] is False
     assert scheduler["catch_up_minutes"] > 0
     assert "next_run_at" in scheduler
+
+
+def test_log_target_details_are_bounded_and_redacted(admin_client, account):
+    import json
+
+    with session_scope() as db:
+        db.add(CheckinLog(
+            account_id=account["id"], account_name=account["name"],
+            platform="fake", status="partial", message="token=hidden-value",
+            result_details=json.dumps([
+                {"target": "好友A", "status": "success", "detail": "cookie=hidden-value",
+                 "credentials": {"token": "not-for-api"}},
+                {"target": "invalid", "status": "other"},
+                {"target": 123, "status": "failed"},
+            ]),
+        ))
+    log = admin_client.get("/api/logs").json()["items"][0]
+    assert log["message"] == "token=***"
+    assert log["result_details"] == [
+        {"target": "好友A", "status": "success", "detail": "cookie: ***"},
+    ]

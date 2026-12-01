@@ -25,6 +25,12 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(true)
 const loadError = ref('')
+const detailVisible = ref(false)
+const selectedLog = ref<CheckinLog | null>(null)
+const showDetails = (log: CheckinLog): void => {
+  selectedLog.value = log
+  detailVisible.value = true
+}
 
 /** 已应用的筛选条件（点击「查询」后才生效）。 */
 const filters = reactive<{ platform: string; status: LogStatus | '' }>({
@@ -93,7 +99,7 @@ const clearFiltered = async (): Promise<void> => {
   if (!hasFilter.value) return
   try {
     await ElMessageBox.confirm(
-      '将删除当前筛选条件下的全部日志，此操作不可恢复。',
+      '将删除当前筛选条件下的全部日志（不影响已执行任务的每日状态），此操作不可恢复。',
       '删除筛选结果',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
@@ -149,10 +155,10 @@ watch(
       </template>
     </PageHeader>
 
-    <section class="card" aria-labelledby="log-table-title">
-      <div class="card-head">
+    <section class="card log-panel" aria-labelledby="log-table-title">
+      <div class="card-head log-panel-head">
         <h2 id="log-table-title" class="card-title">全部记录</h2>
-        <span class="card-sub">共 {{ total }} 条</span>
+        <span class="card-sub result-count">共 {{ total }} 条</span>
       </div>
 
       <form class="filters" role="search" @submit.prevent="search">
@@ -171,6 +177,7 @@ watch(
             <el-option label="失败" value="failed" />
             <el-option label="跳过" value="skipped" />
             <el-option label="部分完成" value="partial" />
+            <el-option label="状态未知" value="unknown" />
           </el-select>
         </label>
 
@@ -198,55 +205,86 @@ watch(
       <div v-if="loading" class="loading-block" role="status">正在加载日志…</div>
 
       <template v-else-if="logs.length">
-        <!-- 窄屏横向滚动，避免把表格挤成不可读的窄列 -->
+        <!-- 桌面按列扫读；窄屏使用相同数据的纵向列表，避免横向滚动。 -->
         <div class="table-scroll">
           <el-table :data="logs" style="width: 100%" :border="false">
-            <el-table-column label="时间" width="160">
+            <el-table-column label="时间" width="146">
               <template #default="{ row }: { row: CheckinLog }">
-                <span class="mono time">{{ fmtDateTime(row.executed_at, { withSeconds: true }) }}</span>
+                <span class="mono time" :title="`执行日期：${row.execution_date || '—'}`">{{ fmtDateTime(row.executed_at, { withSeconds: true }) }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column prop="account_name" label="账户" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="account_name" label="账户" min-width="120" show-overflow-tooltip />
 
-            <el-table-column label="平台" width="140">
+            <el-table-column label="平台" width="120">
               <template #default="{ row }: { row: CheckinLog }">
                 <PlatformBadge :platform="row.platform" :plugins="plugins" size="sm" />
               </template>
             </el-table-column>
 
-            <el-table-column label="触发" width="80">
+            <el-table-column label="触发" width="68">
               <template #default="{ row }: { row: CheckinLog }">
                 {{ row.source === 'auto' ? '定时' : '手动' }}
               </template>
             </el-table-column>
 
-            <el-table-column label="结果" width="90">
+            <el-table-column label="结果" width="106">
               <template #default="{ row }: { row: CheckinLog }">
                 <StatusTag :status="row.status" />
               </template>
             </el-table-column>
 
-            <el-table-column label="耗时" width="90" align="right">
+            <el-table-column label="耗时" width="84" align="right">
               <template #default="{ row }: { row: CheckinLog }">
                 <span class="mono">{{ fmtDuration(row.duration_ms) }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column prop="message" label="信息" min-width="240" show-overflow-tooltip>
+            <el-table-column prop="message" label="信息" min-width="210">
               <template #default="{ row }: { row: CheckinLog }">
-                <span class="message">{{ row.message || '—' }}</span>
+                <div class="message-cell">
+                  <span class="message">{{ row.message || '—' }}</span>
+                  <el-button v-if="row.result_details?.length" type="primary" link @click="showDetails(row)">
+                    目标详情（{{ row.result_details.length }}）
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
         </div>
 
+        <ul class="log-list" aria-label="执行记录">
+          <li v-for="log in logs" :key="log.id" class="log-item">
+            <header class="log-item-head">
+              <div class="log-identity">
+                <strong>{{ log.account_name }}</strong>
+                <PlatformBadge :platform="log.platform" :plugins="plugins" size="sm" />
+              </div>
+              <StatusTag :status="log.status" />
+            </header>
+            <p class="message">{{ log.message || '—' }}</p>
+            <footer class="log-item-foot">
+              <div class="log-meta">
+                <time class="mono time" :datetime="log.executed_at" :title="`执行日期：${log.execution_date || '—'}`">
+                  {{ fmtDateTime(log.executed_at, { withSeconds: true }) }}
+                </time>
+                <span>{{ log.source === 'auto' ? '定时' : '手动' }}</span>
+                <span class="mono">{{ fmtDuration(log.duration_ms) }}</span>
+              </div>
+              <el-button v-if="log.result_details?.length" type="primary" link @click="showDetails(log)">
+                目标详情（{{ log.result_details.length }}）
+              </el-button>
+            </footer>
+          </li>
+        </ul>
+
         <div class="pager">
           <el-pagination
             background
-            layout="total, prev, pager, next, jumper"
+            layout="prev, pager, next, jumper"
             :total="total"
             :page-size="PAGE_SIZE"
+            :pager-count="5"
             :current-page="page"
             @current-change="(p: number) => load(p)"
           />
@@ -265,20 +303,43 @@ watch(
         <el-button v-if="hasFilter" @click="resetFilters">重置筛选</el-button>
       </EmptyState>
     </section>
+    <el-dialog v-model="detailVisible" title="目标执行详情" width="min(640px, calc(100vw - 32px))" destroy-on-close>
+      <p v-if="selectedLog" class="detail-summary">
+        {{ selectedLog.account_name }} · {{ selectedLog.execution_date }} · {{ selectedLog.message }}
+      </p>
+      <ul class="detail-list" aria-label="目标结果">
+        <li v-for="(result, index) in selectedLog?.result_details ?? []" :key="index" class="detail-item">
+          <div class="detail-item-head">
+            <strong>{{ result.target }}</strong>
+            <StatusTag :status="result.status" />
+          </div>
+          <p>{{ result.detail || '—' }}</p>
+        </li>
+      </ul>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.log-panel {
+  container: log-panel / inline-size;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.result-count {
+  font-variant-numeric: tabular-nums;
+}
+
 .alert {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  margin: 0 var(--sp-5) var(--sp-4);
+  margin: var(--sp-3) var(--sp-4);
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--c-bad-border);
-  border-left: 3px solid var(--c-bad);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-bad-soft);
   color: var(--c-bad);
   font-size: var(--fs-sm);
@@ -288,22 +349,23 @@ watch(
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--sp-3);
-  padding: var(--sp-5);
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--c-border);
-  background: var(--c-surface-2);
+  background: var(--c-surface);
 }
 
 .filter {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  width: 168px;
+  min-width: 0;
+  width: 152px;
 }
 
 .filter-label {
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--c-ink-3);
 }
 
@@ -312,6 +374,10 @@ watch(
   flex-wrap: wrap;
   gap: var(--sp-2);
   margin-left: auto;
+}
+
+.filter-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .loading-block {
@@ -326,7 +392,7 @@ watch(
 }
 
 .table-scroll :deep(.el-table) {
-  min-width: 760px;
+  min-width: 854px;
 }
 
 .time {
@@ -336,18 +402,126 @@ watch(
 
 .message {
   color: var(--c-ink-2);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+
+.log-list {
+  display: none;
+}
+
+.log-item {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.log-item + .log-item {
+  border-top: 1px solid var(--c-border);
+}
+
+.log-item-head,
+.log-item-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.log-identity {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.log-identity strong,
+.detail-item-head strong {
+  font-weight: 600;
+  color: var(--c-ink);
+  overflow-wrap: anywhere;
+}
+
+.log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--c-ink-3);
+  font-size: var(--fs-xs);
+}
+
+.log-item-foot {
+  flex-wrap: wrap;
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
-  padding: var(--sp-3) var(--sp-5);
+  padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid var(--c-border);
 }
 
-@media (max-width: 720px) {
+.detail-summary {
+  margin-bottom: var(--sp-3);
+  color: var(--c-ink-3);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.detail-list {
+  max-height: 420px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+}
+
+.detail-item {
+  padding: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+.detail-item + .detail-item {
+  border-top: 1px solid var(--c-border);
+}
+
+.detail-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-1);
+}
+
+.detail-item p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@container log-panel (max-width: 879px) {
+  .table-scroll {
+    display: none;
+  }
+
+  .log-list {
+    display: block;
+  }
+}
+
+@container log-panel (max-width: 620px) {
   .filters {
-    padding: var(--sp-3) var(--sp-4);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .filter {
@@ -355,6 +529,7 @@ watch(
   }
 
   .filter-actions {
+    grid-column: 1 / -1;
     width: 100%;
     margin-left: 0;
   }
@@ -365,11 +540,29 @@ watch(
 
   .pager {
     justify-content: center;
-    padding: var(--sp-3);
+    padding: var(--sp-2);
+  }
+
+  .pager :deep(.el-pagination) {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--sp-1);
+  }
+
+  .pager :deep(.el-pagination__jump) {
+    flex-basis: 100%;
+    justify-content: center;
+    margin-left: 0;
   }
 
   .alert {
     margin-inline: var(--sp-4);
+  }
+}
+
+@media (max-width: 640px) {
+  .log-item {
+    padding-inline: var(--sp-3);
   }
 }
 </style>

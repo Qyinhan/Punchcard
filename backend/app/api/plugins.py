@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from app.core.database import session_scope
 from app.models import Account, Plugin
-from app.plugins.registry import registry
+from app.plugins.registry import ReloadLimitError, registry
 
 router = APIRouter(prefix="/api/plugins", tags=["plugins"])
 
@@ -44,6 +44,7 @@ def _orphans() -> list[dict]:
             "name": row.name,
             "enabled": bool(row.enabled),
             "account_count": int(counts.get(row.platform, 0)),
+            "state": registry.availability(row.platform),
         }
         for row in rows
         if row.platform not in loaded
@@ -83,5 +84,8 @@ def reload_plugins() -> dict:
 
     扫描失败不会清空已加载的插件，也不会删除数据库中的启停记录。
     """
-    registry.reload()
+    try:
+        registry.reload()
+    except ReloadLimitError as exc:
+        raise HTTPException(409, str(exc)) from None
     return {"ok": True, "load_errors": registry.load_errors()}

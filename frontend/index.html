@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- color-scheme 由下方脚本按主题设置，这里给默认值避免首帧原生控件用错配色 -->
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f8fafc" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="PunchCard — 多平台自动签到管理后台" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>PunchCard</title>
@@ -27,7 +27,7 @@
           if (theme === 'dark') root.classList.add('dark')
           root.style.colorScheme = theme
           var meta = document.querySelector('meta[name="theme-color"]')
-          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b1220' : '#f8fafc')
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#18181b' : '#ffffff')
         } catch (e) {
           /* localStorage 不可用时退回浅色，不影响页面渲染 */
         }

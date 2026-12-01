@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { Stamp } from '@element-plus/icons-vue'
 
+import ThemeToggle from '../components/ThemeToggle.vue'
 import { useAuth } from '../stores/auth'
 import { errorMessage } from '../utils/confirm'
 
@@ -89,26 +91,18 @@ onMounted(async () => {
 
 <template>
   <div class="auth">
-    <div class="auth-aside">
-      <div class="aside-brand">
-        <span class="aside-mark" aria-hidden="true">P</span>
-        <span class="aside-name">PunchCard</span>
+    <header class="auth-header">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <el-icon :size="18"><Stamp /></el-icon>
+        </span>
+        <span class="brand-name">PunchCard</span>
       </div>
-      <p class="aside-title">每天的任务，
-        交给自动化。</p>
-      <p class="aside-desc">
-        统一管理账号、执行计划与运行记录。
-      </p>
-      <ul class="aside-list">
-        <li><span class="aside-dot" aria-hidden="true"></span>多平台集中管理</li>
-        <li><span class="aside-dot" aria-hidden="true"></span>定时与手动执行</li>
-        <li><span class="aside-dot" aria-hidden="true"></span>敏感凭证加密存储</li>
-      </ul>
-    </div>
+      <ThemeToggle />
+    </header>
 
     <main class="auth-main">
       <div class="auth-card">
-        <p class="auth-eyebrow">PUNCHCARD / CONSOLE</p>
         <h1 class="auth-title">{{ isSetup ? '创建管理员' : '欢迎回来' }}</h1>
         <p class="auth-desc">
           {{
@@ -180,148 +174,77 @@ onMounted(async () => {
         </el-form>
       </div>
     </main>
+    <footer class="auth-footer">PunchCard · 自动化任务管理</footer>
   </div>
 </template>
 
 <style scoped>
 .auth {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
   background: var(--c-bg);
 }
 
-/* ---------- 登录品牌区 ---------- */
-
-/* 装饰元素不遮挡登录内容。 */
-.auth-aside::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  width: 420px;
-  height: 420px;
-  top: -160px;
-  right: -190px;
-  border: 1px solid rgb(165 180 252 / 14%);
-  border-radius: 50%;
-  box-shadow: 0 0 0 95px rgb(165 180 252 / 3%), 0 0 0 190px rgb(165 180 252 / 2%);
-}
-
-.auth-aside {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--sp-4);
-  padding: var(--sp-12) var(--sp-10);
-  background: #151c31;
-  color: #f4f6ff;
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-
-.aside-brand {
+.auth-header {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  margin-bottom: var(--sp-4);
+  justify-content: space-between;
+  min-height: var(--layout-topbar);
+  padding: var(--sp-2) var(--layout-gutter);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface);
 }
 
-.aside-mark {
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--r-md);
-  background: #a5b4fc;
-  color: #151c31;
-  font-weight: 700;
+  background: var(--c-brand);
+  color: var(--c-on-brand);
 }
 
-.aside-name {
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  color: #f4f6ff;
+.brand-name {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--c-ink);
   letter-spacing: -0.01em;
 }
 
-.aside-title {
-  max-width: 22ch;
-  font-size: var(--fs-3xl);
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  color: #f4f6ff;
-  text-wrap: balance;
-}
-
-.aside-desc {
-  max-width: 42ch;
-  font-size: var(--fs-base);
-  line-height: 1.7;
-  color: #aebbd5;
-}
-
-.aside-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  margin-top: var(--sp-4);
-  font-size: var(--fs-sm);
-}
-
-.aside-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-  color: #dce4f6;
-}
-
-.aside-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-top: 7px;
-  border-radius: var(--r-full);
-  background: #a5b4fc;
-}
-
-/* ---------- 右侧表单区 ---------- */
-
 .auth-main {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--sp-8) var(--sp-6);
+  padding: var(--sp-10) var(--sp-4);
 }
 
 .auth-card {
   width: 100%;
-  max-width: 420px;
-  padding: 36px;
+  max-width: 400px;
+  padding: var(--sp-8);
   border: 1px solid var(--c-border);
-  border-radius: 18px;
+  border-radius: var(--r-lg);
   background: var(--c-surface);
-  box-shadow: 0 16px 48px -32px rgb(15 23 42 / 28%);
-}
-
-.auth-eyebrow {
-  margin-bottom: 14px;
-  color: var(--c-brand);
-  font-size: 11px;
-  font-weight: 750;
-  letter-spacing: 0.12em;
 }
 
 .auth-title {
-  font-size: 28px;
-  font-weight: 750;
-  letter-spacing: -0.035em;
+  font-size: var(--fs-2xl);
+  font-weight: 650;
+  letter-spacing: -0.025em;
 }
 
 .auth-desc {
-  margin: 10px 0 26px;
+  margin: var(--sp-2) 0 var(--sp-6);
   font-size: var(--fs-sm);
   color: var(--c-ink-3);
   line-height: 1.6;
@@ -341,25 +264,29 @@ onMounted(async () => {
 
 .submit {
   width: 100%;
+  min-height: 40px;
   margin-top: var(--sp-2);
 }
 
-@media (max-width: 900px) {
-  .auth {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.auth-footer {
+  padding: var(--sp-4) var(--sp-3);
+  color: var(--c-ink-3);
+  text-align: center;
+  font-size: var(--fs-xs);
+}
 
-  /* 窄屏隐藏营销区，把首屏留给表单 */
-  .auth-aside {
-    display: none;
+@media (pointer: coarse) {
+  .submit {
+    min-height: 44px;
   }
+}
 
+@media (max-width: 480px) {
   .auth-main {
-    min-height: 100vh;
-    min-height: 100dvh;
     padding: var(--sp-6) var(--sp-4);
   }
-
-  .auth-card { padding: 28px 24px; }
+  .auth-card {
+    padding: var(--sp-6);
+  }
 }
 </style>

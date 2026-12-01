@@ -38,6 +38,7 @@ if _is_sqlite:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
 
@@ -55,7 +56,11 @@ def init_db() -> None:
     """
     from app import models  # noqa: F401  确保模型已注册
 
-    Base.metadata.create_all(bind=engine)
+    if not _is_sqlite:
+        raise RuntimeError("当前版本仅支持 SQLite 数据库")
+    from app.core.migrations import migrate_sqlite
+
+    migrate_sqlite(engine, Base.metadata)
 
 
 def get_db() -> Generator[Session, None, None]:

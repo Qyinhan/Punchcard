@@ -1,0 +1,17 @@
+# Optional daily backups; install with punchcard-backup.timer.
+[Unit]
+Description=Verified PunchCard SQLite backup
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=-/etc/punchcard/punchcard.env
+ExecStart=/opt/punchcard/backend/.venv/bin/python /opt/punchcard/deploy/backup.py create --retain 14
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/punchcard /opt/punchcard/backend/data
+TimeoutStartSec=15min

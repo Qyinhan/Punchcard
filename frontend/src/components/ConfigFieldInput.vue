@@ -49,20 +49,23 @@ const asTextarea = computed(() => props.field.type === 'textarea')
   <el-switch
     v-if="field.type === 'switch'"
     :model-value="asBoolean"
+    :aria-label="field.label"
     :disabled="disabled"
     @update:model-value="(value: boolean | string | number) => emit('update:modelValue', Boolean(value))"
   />
   <el-input-number
     v-else-if="field.type === 'number'"
     :model-value="asNumber"
+    :aria-label="field.label"
     :disabled="disabled"
     controls-position="right"
-    style="width: 160px"
+    style="width: 160px; max-width: 100%"
     @update:model-value="(value: number | undefined) => emit('update:modelValue', value ?? 0)"
   />
   <el-select
     v-else-if="field.type === 'select'"
     :model-value="asSingle"
+    :aria-label="field.label"
     :disabled="disabled"
     :placeholder="field.placeholder || '请选择…'"
     style="width: 100%"
@@ -78,6 +81,7 @@ const asTextarea = computed(() => props.field.type === 'textarea')
   <el-select
     v-else-if="field.type === 'multiselect'"
     :model-value="asList"
+    :aria-label="field.label"
     :disabled="disabled"
     multiple
     filterable
@@ -97,6 +101,7 @@ const asTextarea = computed(() => props.field.type === 'textarea')
   <el-input
     v-else
     :model-value="asText"
+    :aria-label="field.label"
     :type="asTextarea ? 'textarea' : 'text'"
     :rows="asTextarea ? 2 : undefined"
     :disabled="disabled"

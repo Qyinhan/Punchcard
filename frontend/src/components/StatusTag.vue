@@ -51,7 +51,7 @@ const text = computed(() => props.label || meta.value.text)
   gap: var(--sp-1);
   padding: 2px var(--sp-2);
   border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.5;

@@ -34,25 +34,27 @@ export const triggerCheckin = (id: number) =>
 
 /** 启动短信验证码登录（先取极验参数）。 */
 export const loginStart = (id: number, phone: string) =>
-  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login`, { phone })
+  api.post<{ ok: boolean; stage: string; session_id: string }>(`/accounts/${id}/login?replace_existing=false`, { phone })
 
 /** 启动扫码登录。 */
 export const qrLogin = (id: number) =>
-  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login/qr`)
+  api.post<{ ok: boolean; stage: string; session_id: string }>(`/accounts/${id}/login/qr?replace_existing=false`)
 
 /** 轮询登录会话状态；无会话时后端返回 404「无登录会话」。 */
-export const loginStatus = (id: number) => api.get<LoginSessionState>(`/accounts/${id}/login`)
+export const loginStatus = (id: number, sessionId?: string) =>
+  api.get<LoginSessionState>(`/accounts/${id}/login`, sessionId ? { session_id: sessionId } : undefined)
 
 /** 提交极验滑块验证结果，后端据此发送短信。 */
-export const loginCaptcha = (id: number, payload: LoginCaptchaPayload) =>
-  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login/captcha`, payload)
+export const loginCaptcha = (id: number, payload: LoginCaptchaPayload, sessionId: string) =>
+  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login/captcha`, { ...payload, session_id: sessionId })
 
 /** 提交短信 / 设备授权验证码。 */
-export const loginCode = (id: number, code: string) =>
-  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login/code`, { code })
+export const loginCode = (id: number, code: string, sessionId: string) =>
+  api.post<{ ok: boolean; stage: string }>(`/accounts/${id}/login/code`, { code, session_id: sessionId })
 
 /** 取消进行中的登录会话。 */
-export const loginCancel = (id: number) => api.delete<{ ok: boolean }>(`/accounts/${id}/login`)
+export const loginCancel = (id: number, sessionId: string) =>
+  api.delete<{ ok: boolean }>(`/accounts/${id}/login`, { session_id: sessionId })
 
 /** 启动同步好友任务，返回 job_id 供轮询。 */
 export const startSyncFriends = (id: number) => api.post<{ job_id: string }>(`/accounts/${id}/sync-friends`)

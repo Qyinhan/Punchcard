@@ -138,9 +138,7 @@ def _start_without_background_tick(self) -> None:
     测试需要一个确定的时钟：调度逻辑通过直接调用 ``_scan_once`` 驱动，
     否则后台 tick 会在用例之间引入难以复现的竞态。
     """
-    from app.core.scheduler import _BoundedRunner
-
-    self._runner = _BoundedRunner(2, 32)
+    self._stopping = False
 
 
 # 必须在创建 TestClient（触发 lifespan）之前替换

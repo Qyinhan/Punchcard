@@ -5,6 +5,7 @@ import { Refresh } from '@element-plus/icons-vue'
 
 import EmptyState from '../components/EmptyState.vue'
 import PageHeader from '../components/PageHeader.vue'
+import PlatformBadge from '../components/PlatformBadge.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { getPluginDiagnostics, getPlugins, reloadPlugins, updatePlugin } from '../api/plugins'
 import { errorMessage } from '../utils/confirm'
@@ -26,9 +27,9 @@ const enabledCount = computed(() => plugins.value.filter((p) => p.enabled).lengt
 /** 登录方式的中文说明，避免界面出现 `geetest_sms` 这样的内部标识。 */
 const loginLabel = (plugin: Plugin): string => {
   if (!plugin.login_supported) return '不支持'
-  if (plugin.login_mode === 'qr') return '扫码登录'
-  if (plugin.login_mode === 'geetest_sms') return '短信验证码登录'
-  return '支持'
+  const modes = plugin.login_modes ?? [plugin.login_mode]
+  return modes.map((mode) => mode === 'qr' ? '扫码登录' : mode === 'geetest_sms' ? '短信验证码登录' : '')
+    .filter(Boolean).join(' / ') || '支持'
 }
 
 const load = async (): Promise<void> => {
@@ -125,6 +126,7 @@ onMounted(load)
           <li v-for="item in orphans" :key="item.platform" class="orphan-item">
             <span class="orphan-name">{{ item.name }}</span>
             <span class="mono orphan-key">{{ item.platform }}</span>
+            <span class="orphan-key">{{ item.state === 'error' ? '加载失败' : '插件缺失' }}</span>
             <span class="orphan-count">{{ item.account_count }} 个账户</span>
           </li>
         </ul>
@@ -134,39 +136,28 @@ onMounted(load)
     <section class="card" aria-labelledby="plugin-list-title">
       <div class="card-head">
         <h2 id="plugin-list-title" class="card-title">已接入平台</h2>
-        <span class="card-sub">{{ plugins.length }} 个 · 启用 {{ enabledCount }} 个</span>
+        <span class="card-sub plugin-count">{{ plugins.length }} 个 · 启用 {{ enabledCount }} 个</span>
       </div>
 
       <div v-if="loading" class="loading-block" role="status">正在加载平台插件…</div>
 
-      <div v-else-if="plugins.length" class="grid">
+      <div v-else-if="plugins.length" class="plugin-list">
         <article
           v-for="plugin in plugins"
           :key="plugin.platform"
           class="plugin"
           :class="{ off: !plugin.enabled || plugin.state === 'error' }"
         >
-          <header class="plugin-head">
-            <div class="plugin-title">
-              <span class="plugin-mark" aria-hidden="true">{{ plugin.name.slice(0, 1) }}</span>
+          <div class="plugin-main">
+            <header class="plugin-title">
+              <PlatformBadge :platform="plugin.platform" :plugins="plugins" :show-name="false" />
               <div class="plugin-names">
                 <h3 class="plugin-name">{{ plugin.name }}</h3>
                 <span class="plugin-key mono">{{ plugin.platform }}</span>
               </div>
-            </div>
-            <el-switch
-              :model-value="plugin.enabled"
-              :loading="togglingPlatform === plugin.platform"
-              :aria-label="`启用 ${plugin.name}`"
-              @update:model-value="(v: boolean | string | number) => toggle(plugin, Boolean(v))"
-            />
-          </header>
-
-          <p class="plugin-desc">{{ plugin.description || '暂无描述' }}</p>
-
-          <p v-if="plugin.state === 'error'" class="plugin-error">
-            <strong>加载失败</strong>：{{ plugin.error || '请检查插件文件' }}。修复后重新扫描。
-          </p>
+            </header>
+            <p class="plugin-desc">{{ plugin.description || '暂无描述' }}</p>
+          </div>
 
           <dl class="plugin-facts">
             <div>
@@ -181,17 +172,28 @@ onMounted(load)
               <dt>好友同步</dt>
               <dd>{{ plugin.friends_supported ? '支持' : '不支持' }}</dd>
             </div>
+            <div>
+              <dt>凭证字段</dt>
+              <dd>{{ plugin.credential_fields.length }} 个</dd>
+            </div>
           </dl>
 
-          <footer class="plugin-foot">
+          <div class="plugin-state">
             <StatusTag
               :status="plugin.state === 'error' ? 'failed' : plugin.enabled ? 'enabled' : 'disabled'"
               :label="plugin.state === 'error' ? '加载失败' : undefined"
             />
-            <span class="plugin-fields">
-              {{ plugin.credential_fields.length }} 个凭证字段
-            </span>
-          </footer>
+            <el-switch
+              :model-value="plugin.enabled"
+              :loading="togglingPlatform === plugin.platform"
+              :aria-label="`启用 ${plugin.name}`"
+              @update:model-value="(v: boolean | string | number) => toggle(plugin, Boolean(v))"
+            />
+          </div>
+
+          <p v-if="plugin.state === 'error'" class="plugin-error">
+            <strong>加载失败</strong>：{{ plugin.error || '请检查插件文件' }}。修复后重新扫描。
+          </p>
         </article>
       </div>
 
@@ -226,8 +228,7 @@ onMounted(load)
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--c-bad-border);
-  border-left: 3px solid var(--c-bad);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-bad-soft);
   color: var(--c-bad);
   font-size: var(--fs-sm);
@@ -236,7 +237,6 @@ onMounted(load)
 
 .alert.warn {
   border-color: var(--c-warn-border);
-  border-left-color: var(--c-warn);
   background: var(--c-warn-soft);
   color: var(--c-ink-2);
 }
@@ -251,6 +251,7 @@ onMounted(load)
   margin: 0;
   padding-left: var(--sp-5);
   font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 
 .alert-note {
@@ -265,42 +266,38 @@ onMounted(load)
   color: var(--c-ink-3);
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+.plugin-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-list {
+  container: plugins / inline-size;
 }
 
 .plugin {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-3) var(--sp-6);
   padding: var(--sp-4);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-lg);
-  background: var(--c-surface);
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
 }
 
-.plugin:hover {
-  border-color: var(--c-brand-border);
-  box-shadow: var(--sh-sm);
-  transform: translateY(-1px);
+.plugin + .plugin {
+  border-top: 1px solid var(--c-border);
 }
 
 .plugin.off {
   background: var(--c-surface-2);
 }
 
-.plugin-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--sp-3);
+.plugin:last-child {
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
+
+.plugin-main {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
 }
 
 .plugin-title {
@@ -308,19 +305,6 @@ onMounted(load)
   align-items: center;
   gap: var(--sp-3);
   min-width: 0;
-}
-
-.plugin-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-md);
-  background: var(--c-brand-soft);
-  color: var(--c-brand);
-  font-size: var(--fs-sm);
-  font-weight: 600;
 }
 
 .plugin-names {
@@ -332,31 +316,31 @@ onMounted(load)
 .plugin-name {
   font-size: var(--fs-base);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .plugin-key {
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
+  overflow-wrap: anywhere;
 }
 
 .plugin-desc {
   font-size: var(--fs-sm);
   color: var(--c-ink-2);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .plugin-facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--sp-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2) var(--sp-3);
   margin: 0;
-  padding: var(--sp-3) 0;
-  border-top: 1px solid var(--c-border);
-  border-bottom: 1px solid var(--c-border);
 }
 
 .plugin-facts dt {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--c-ink-3);
 }
 
@@ -364,29 +348,26 @@ onMounted(load)
   margin: 0;
   font-size: var(--fs-sm);
   color: var(--c-ink-2);
+  overflow-wrap: anywhere;
 }
 
-.plugin-foot {
+.plugin-state {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-top: auto;
-}
-
-.plugin-fields {
-  font-size: var(--fs-xs);
-  color: var(--c-ink-3);
+  align-items: flex-end;
+  flex-direction: column;
+  gap: var(--sp-1);
 }
 
 .plugin-error {
+  grid-column: 1 / -1;
   padding: var(--sp-2) var(--sp-3);
-  border-left: 3px solid var(--c-bad);
-  border-radius: var(--r-xs);
+  border: 1px solid var(--c-bad-border);
+  border-radius: var(--r-sm);
   background: var(--c-bad-soft);
   color: var(--c-ink-2);
   font-size: var(--fs-xs);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 已移除平台的残留记录 ---------- */
@@ -399,7 +380,7 @@ onMounted(load)
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
 }
 
 .orphan-note {
@@ -411,7 +392,6 @@ onMounted(load)
 .orphan-list {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -422,21 +402,21 @@ onMounted(load)
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-sm);
-  background: var(--c-surface-2);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--c-border);
   font-size: var(--fs-sm);
 }
 
 .orphan-name {
   font-weight: 500;
   color: var(--c-ink);
+  overflow-wrap: anywhere;
 }
 
 .orphan-key {
   font-size: var(--fs-xs);
   color: var(--c-ink-3);
+  overflow-wrap: anywhere;
 }
 
 .orphan-count {
@@ -448,14 +428,14 @@ onMounted(load)
 /* ---------- 部署说明 ---------- */
 
 .deploy {
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-3) var(--sp-4);
 }
 
 .deploy-details summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   color: var(--c-ink);
   font-weight: 600;
   cursor: pointer;
@@ -509,10 +489,32 @@ onMounted(load)
   line-height: 1.6;
 }
 
+@container plugins (max-width: 660px) {
+  .plugin {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--sp-3) var(--sp-4);
+  }
+
+  .plugin-main {
+    grid-column: 1;
+  }
+
+  .plugin-state {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .plugin-facts {
+    grid-column: 1 / -1;
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--c-border);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 640px) {
-  .grid {
-    grid-template-columns: minmax(0, 1fr);
-    padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  .plugin {
+    padding: var(--sp-3);
   }
 }
 </style>

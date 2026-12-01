@@ -35,6 +35,10 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
 
 <template>
   <div class="sms-login">
+    <div class="sms-head">
+      <span class="sms-title">短信验证</span>
+      <p class="sms-tip">向填写的手机号发送验证码，验证后自动保存登录凭证。</p>
+    </div>
     <div v-if="stage === 'captcha' && geetestParams" class="captcha-block">
       <p class="captcha-tip" role="status">请完成下方滑块验证，验证通过后自动发送短信</p>
       <div :ref="setContainerRef" class="geetest-container"></div>
@@ -43,7 +47,6 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
     <div class="sms-actions">
       <el-button
         type="primary"
-        plain
         :loading="busy && stage === 'initializing'"
         @click="$emit('send')"
       >
@@ -52,7 +55,8 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
       <el-button v-if="stage" @click="$emit('cancel')">取消登录</el-button>
     </div>
 
-    <p v-if="hint" class="hint" role="status">{{ hint }}</p>
+    <p v-if="stage === 'success'" class="hint success-hint" role="status">凭证已保存，可继续配置账户。</p>
+    <p v-else-if="hint" class="hint" role="status">{{ hint }}</p>
 
     <div v-if="stage === 'code'" class="code-row">
       <label class="code-label" for="sms-login-code">短信验证码</label>
@@ -78,6 +82,23 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
   gap: var(--sp-3);
 }
 
+.sms-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sms-title {
+  color: var(--c-ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.sms-tip {
+  color: var(--c-ink-3);
+  font-size: var(--fs-xs);
+}
+
 .captcha-block {
   display: flex;
   flex-direction: column;
@@ -90,8 +111,10 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
 }
 
 .geetest-container {
+  width: 100%;
   max-width: 360px;
   min-height: 44px;
+  overflow-x: auto;
 }
 
 .sms-actions {
@@ -102,8 +125,19 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
 
 .hint {
   font-size: var(--fs-xs);
-  color: var(--c-brand);
-  line-height: 1.5;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--c-ink-2);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+}
+
+.success-hint {
+  color: var(--c-ok);
+  background: var(--c-ok-soft);
+  border-color: var(--c-ok-border);
 }
 
 .code-row {
@@ -112,7 +146,7 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
   align-items: center;
   gap: var(--sp-2);
   padding-top: var(--sp-3);
-  border-top: 1px dashed var(--c-border);
+  border-top: 1px solid var(--c-border);
 }
 
 .code-label {
@@ -123,5 +157,21 @@ const setContainerRef = (el: Element | ComponentPublicInstance | null): void => 
 
 .code-row :deep(.el-input) {
   width: 200px;
+  max-width: 100%;
+}
+
+.sms-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+@media (max-width: 480px) {
+  .code-label {
+    width: 100%;
+  }
+
+  .code-row :deep(.el-input) {
+    flex: 1;
+    min-width: 120px;
+  }
 }
 </style>

@@ -1,0 +1,15 @@
+[Unit]
+Description=PunchCard local readiness check
+After=punchcard.service
+
+[Service]
+Type=oneshot
+User=punchcard
+Group=punchcard
+EnvironmentFile=-/etc/punchcard/punchcard.env
+ExecStart=/usr/bin/python3 /opt/punchcard/deploy/healthcheck.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+TimeoutStartSec=10

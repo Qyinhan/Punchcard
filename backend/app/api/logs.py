@@ -4,6 +4,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.errors import redact
 from app.models import CheckinLog
 from app.schemas.log import LogOut, LogPage
 
@@ -61,14 +62,17 @@ def list_logs(
         db.execute(
             select(CheckinLog)
             .where(*filters)
-            .order_by(CheckinLog.executed_at.desc())
+            .order_by(CheckinLog.executed_at.desc(), CheckinLog.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
         .scalars()
         .all()
     )
-    return LogPage(total=total, items=[LogOut.model_validate(i) for i in items])
+    return LogPage(total=total, items=[
+        LogOut.model_validate(i).model_copy(update={"message": redact(i.message, limit=2000)})
+        for i in items
+    ])
 
 
 @router.delete("", status_code=204)

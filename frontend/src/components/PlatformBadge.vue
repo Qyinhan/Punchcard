@@ -27,7 +27,7 @@ const color = computed(() => platformColor(props.plugins, props.platform))
 
 <template>
   <span class="platform" :class="size">
-    <span class="platform-mark" :style="{ background: color }" aria-hidden="true">{{ short }}</span>
+    <span class="platform-mark" :style="{ '--platform-accent': color }" aria-hidden="true">{{ short }}</span>
     <span v-if="showName" class="platform-name">{{ name }}</span>
   </span>
 </template>
@@ -47,25 +47,20 @@ const color = computed(() => platformColor(props.plugins, props.platform))
   width: 24px;
   height: 24px;
   border-radius: var(--r-sm);
-  /* 色块取自插件声明的强调色（或按平台标识生成），统一用白字保证对比度 */
-  color: #fff;
+  /* 平台色仅用于小面积底色；文字一直使用高对比中性色。 */
+  background: var(--c-surface-3);
+  background: color-mix(in srgb, var(--platform-accent) 17%, var(--c-surface));
+  color: var(--c-ink);
+  border: 1px solid var(--c-border);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
 
-/*
- * 深色主题下卡片是 #1E293B，接近黑色的品牌色几乎融进背景。
- * 加一圈极淡的白色描边把色块「托」起来，色值本身不动，保持平台辨识度。
- */
-html.dark .platform-mark {
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
-}
-
 .sm .platform-mark {
   width: 20px;
   height: 20px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .platform-name {

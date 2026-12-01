@@ -13,10 +13,10 @@ def test_protected_api_requires_login(client):
 
 
 def test_health_is_public(client):
-    """健康检查不需要登录（只代表进程存活）。"""
+    """健康检查公开；隔离测试禁用了后台扫描，因此服务未就绪。"""
     response = client.get("/api/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
+    assert response.status_code == 503
+    assert response.json()["status"] == "degraded"
 
 
 def test_setup_only_once(admin_client):
@@ -38,7 +38,7 @@ def test_setup_concurrent_creates_single_admin():
     results: list[int] = []
     lock = threading.Lock()
 
-    with TestClient(app) as first, TestClient(app) as second:
+    with TestClient(app) as first:
 
         def attempt(test_client, username: str) -> None:
             barrier.wait()
@@ -51,7 +51,7 @@ def test_setup_concurrent_creates_single_admin():
 
         threads = [
             threading.Thread(target=attempt, args=(first, "admin-one")),
-            threading.Thread(target=attempt, args=(second, "admin-two")),
+            threading.Thread(target=attempt, args=(first, "admin-two")),
         ]
         for thread in threads:
             thread.start()

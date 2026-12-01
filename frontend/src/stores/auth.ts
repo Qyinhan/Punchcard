@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-import { getMe, getSetupState, login as loginApi, logout as logoutApi, setupAuth } from '../api/auth'
+import { changePassword as changePasswordApi, getMe, getSetupState, login as loginApi, logout as logoutApi, logoutAll as logoutAllApi, setupAuth } from '../api/auth'
 import type { CurrentUser } from '../types'
 
 /**
@@ -67,15 +67,20 @@ async function setup(username: string, password: string): Promise<void> {
   user.value = await getMe()
 }
 
-/** 注销；即使接口失败也清空本地状态，避免界面卡在已登录。 */
+/** 注销成功后清除本地登录态；网络失败时向用户提示，不假装注销成功。 */
 async function logout(): Promise<void> {
-  try {
-    await logoutApi()
-  } catch {
-    // 忽略：Cookie 可能已过期，本地状态仍需清理
-  } finally {
-    user.value = null
-  }
+  await logoutApi()
+  user.value = null
+}
+
+async function logoutAll(): Promise<void> {
+  await logoutAllApi()
+  user.value = null
+}
+
+async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await changePasswordApi(currentPassword, newPassword)
+  user.value = null
 }
 
 export function useAuth() {
@@ -88,5 +93,7 @@ export function useAuth() {
     login,
     setup,
     logout,
+    logoutAll,
+    changePassword,
   }
 }
